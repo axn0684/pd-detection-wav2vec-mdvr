@@ -72,14 +72,6 @@ Feature extraction takes about 1 minute and training/evaluation about 30 minutes
 - `<task>_recording_predictions.csv`: P(PD) for each model, seed, fold and recording.
 - `<task>_chunk_predictions.csv`: the same at chunk level.
 
-## Caveats
-
-- **Small sample.** There are only 37 speakers, so a single recording moves F1 by about 5 points. The SD across seeds reflects fold-assignment variation only.
-- **The model detects speech impairment, not PD as such.** Several PD patients have clinician-rated normal speech (UPDRS speech items = 0), and most errors are on these speakers.
-- **Overlapping chunks are not independent samples.** All metrics are computed per recording.
-- **The dialogue recordings include the examiner's voice.** No speaker separation is applied.
-- **No external validation.** The results are cross-validated within MDVR-KCL only.
-
 ## Citation
 
 - Gimeno-Gómez, D., Botelho, C., Pompili, A., Abad, A., Martínez-Hinarejos, C.-D. (2025). *Unveiling Interpretability in Self-Supervised Speech Representations for Parkinson's Diagnosis.* arXiv:2412.02006.
