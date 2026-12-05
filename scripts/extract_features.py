@@ -51,6 +51,7 @@ def main():
     ap.add_argument("--data_dir", required=True, type=Path)
     ap.add_argument("--out_dir", required=True, type=Path)
     ap.add_argument("--device", default="cuda:0")
+    ap.add_argument("--tasks", nargs="+", default=TASKS, choices=TASKS)
     ap.add_argument("--batch", type=int, default=4)
     args = ap.parse_args()
 
@@ -59,7 +60,7 @@ def main():
     model = bundle.get_model().to(args.device).eval()
 
     rows = []
-    for task in TASKS:
+    for task in args.tasks:
         for group in ["HC", "PD"]:
             for wav_path in sorted((args.data_dir / task / group).glob("*.wav")):
                 m = NAME_RE.match(wav_path.stem)

@@ -199,12 +199,13 @@ def main():
     ap.add_argument("--feat_dir", required=True, type=Path)
     ap.add_argument("--out_dir", required=True, type=Path)
     ap.add_argument("--device", default="cuda:0")
+    ap.add_argument("--tasks", nargs="+", default=TASKS, choices=TASKS)
     args = ap.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
     meta = pd.read_csv(args.feat_dir / "metadata.csv")
 
     summary = {}
-    for task in TASKS:
+    for task in args.tasks:
         chunks, recs = run_task(task, meta, args.feat_dir, args.device)
         chunks.to_csv(args.out_dir / f"{task}_chunk_predictions.csv", index=False)
         recs.to_csv(args.out_dir / f"{task}_recording_predictions.csv", index=False)
