@@ -1,12 +1,8 @@
-Trained on `features`. Per-recording metrics (%), mean ± SD over 10 seeds of speaker-level 5-fold CV.
+Trained on `features`. Logistic regression; per-recording metrics (%), mean ± SD over 10 seeds of speaker-level 5-fold CV.
 
-| Task | Test set | Model | Macro-F1 | PD F1 | Sensitivity | Specificity | AUC | EER |
-|---|---|---|---|---|---|---|---|---|
-| ReadText | knnvc | attn_head | 50.3 ± 6.1 | 62.6 ± 3.0 | 90.0 ± 5.3 | 25.7 ± 8.2 | 79.4 ± 3.6 | 28.3 ± 5.4 |
-| ReadText | knnvc | logreg | 66.6 ± 4.3 | 68.3 ± 3.5 | 82.5 ± 4.0 | 54.8 ± 6.4 | 82.6 ± 2.7 | 23.2 ± 2.9 |
-| ReadText | original | attn_head | 83.4 ± 3.4 | 80.9 ± 3.8 | 79.4 ± 4.2 | 87.1 ± 4.5 | 89.4 ± 4.0 | 17.9 ± 3.5 |
-| ReadText | original | logreg | 83.6 ± 3.1 | 79.5 ± 4.1 | 69.4 ± 5.5 | 96.2 ± 3.0 | 89.8 ± 4.7 | 17.6 ± 3.4 |
-| SpontaneousDialogue | knnvc | attn_head | 44.3 ± 7.7 | 61.9 ± 3.3 | 97.3 ± 3.4 | 16.2 ± 8.8 | 79.2 ± 4.8 | 28.6 ± 5.2 |
-| SpontaneousDialogue | knnvc | logreg | 52.2 ± 5.9 | 61.6 ± 3.3 | 88.0 ± 4.2 | 30.0 ± 8.1 | 77.2 ± 3.6 | 27.1 ± 5.7 |
-| SpontaneousDialogue | original | attn_head | 77.0 ± 5.8 | 73.1 ± 6.0 | 72.0 ± 7.6 | 81.9 ± 10.2 | 85.3 ± 3.1 | 23.8 ± 6.2 |
-| SpontaneousDialogue | original | logreg | 80.2 ± 3.6 | 76.0 ± 4.3 | 72.0 ± 5.3 | 87.6 ± 4.0 | 83.3 ± 3.3 | 21.9 ± 4.6 |
+| Task | Test set | Macro-F1 | PD F1 | Sensitivity | Specificity | AUC | EER |
+|---|---|---|---|---|---|---|---|
+| ReadText | knnvc | 66.6 ± 4.3 | 68.3 ± 3.5 | 82.5 ± 4.0 | 54.8 ± 6.4 | 82.6 ± 2.7 | 23.2 ± 2.9 |
+| ReadText | original | 83.6 ± 3.1 | 79.5 ± 4.1 | 69.4 ± 5.5 | 96.2 ± 3.0 | 89.8 ± 4.7 | 17.6 ± 3.4 |
+| SpontaneousDialogue | knnvc | 52.2 ± 5.9 | 61.6 ± 3.3 | 88.0 ± 4.2 | 30.0 ± 8.1 | 77.2 ± 3.6 | 27.1 ± 5.7 |
+| SpontaneousDialogue | original | 80.2 ± 3.6 | 76.0 ± 4.3 | 72.0 ± 5.3 | 87.6 ± 4.0 | 83.3 ± 3.3 | 21.9 ± 4.6 |

@@ -1,6 +1,6 @@
 # Parkinson's disease detection from original and anonymised speech (MDVR-KCL)
 
-PD vs healthy-control (HC) detection on the [MDVR-KCL](https://zenodo.org/records/2867216) phone-recording dataset, before and after speaker anonymisation. The detector uses frozen XLS-R (wav2vec 2.0) layer-7 features with the `self_ssl` head of [Gimeno-Gómez et al.](https://arxiv.org/abs/2412.02006). Speech is anonymised with kNN-VC, following [Franzreb et al.](https://arxiv.org/abs/2603.07544). The converted speech is used both as a test set and as training data augmentation.
+PD vs healthy-control (HC) detection on the [MDVR-KCL](https://zenodo.org/records/2867216) phone-recording dataset, before and after speaker anonymisation. The detector is logistic regression on time-averaged frozen XLS-R (wav2vec 2.0) layer-7 features, following the feature setup of [Gimeno-Gómez et al.](https://arxiv.org/abs/2412.02006). Speech is anonymised with kNN-VC, following [Franzreb et al.](https://arxiv.org/abs/2603.07544). The converted speech is used both as a test set and as training data augmentation.
 
 The pipeline has four steps:
 
@@ -11,62 +11,67 @@ The pipeline has four steps:
 
 ## Results
 
-All values are per-recording metrics (%), mean ± SD over 10 seeds of speaker-level stratified 5-fold cross-validation (37 speakers: 21 HC, 16 PD).
+All values are per-recording metrics (%) of the logistic-regression detector, mean ± SD over 10 seeds of speaker-level stratified 5-fold cross-validation (37 speakers: 21 HC, 16 PD).
 
 ### Baseline: original speech
 
-| Task | Model | Macro-F1 | PD F1 | Sensitivity | Specificity | AUC | EER |
-|---|---|---|---|---|---|---|---|
-| ReadText | Self-attention (`self_ssl`) | 83.4 ± 3.4 | 80.9 ± 3.8 | 79.4 ± 4.2 | 87.1 ± 4.5 | 89.4 ± 4.0 | 17.9 ± 3.5 |
-| ReadText | Logistic regression | 83.6 ± 3.1 | 79.5 ± 4.1 | 69.4 ± 5.5 | 96.2 ± 3.0 | 89.8 ± 4.7 | 17.6 ± 3.4 |
-| SpontaneousDialogue | Self-attention (`self_ssl`) | 77.0 ± 5.8 | 73.1 ± 6.0 | 72.0 ± 7.6 | 81.9 ± 10.2 | 85.3 ± 3.1 | 23.8 ± 6.2 |
-| SpontaneousDialogue | Logistic regression | 80.2 ± 3.6 | 76.0 ± 4.3 | 72.0 ± 5.3 | 87.6 ± 4.0 | 83.3 ± 3.3 | 21.9 ± 4.6 |
+| Task | Macro-F1 | PD F1 | Sensitivity | Specificity | AUC | EER |
+|---|---|---|---|---|---|---|
+| ReadText | 83.6 ± 3.1 | 79.5 ± 4.1 | 69.4 ± 5.5 | 96.2 ± 3.0 | 89.8 ± 4.7 | 17.6 ± 3.4 |
+| SpontaneousDialogue | 80.2 ± 3.6 | 76.0 ± 4.3 | 72.0 ± 5.3 | 87.6 ± 4.0 | 83.3 ± 3.3 | 21.9 ± 4.6 |
 
-- **The two classifiers perform the same within noise,** so on 37 speakers the attention head adds nothing over time-averaged features.
-- **Dialogue results use the recordings with the examiner removed.** Before removal, dialogue macro-F1 was 78.8 (attention head) and 78.9 (logistic regression). The change is within one SD, so the classifiers were not relying on the examiner's voice.
-- **Per-fold scores are much noisier.** Averaged over the 50 individual test folds, as in the paper, macro-F1 is similar but varies far more, e.g. 83.0 ± 12.3 for ReadText with the attention head.
+- **Dialogue results use the recordings with the examiner removed.** Before removal, dialogue macro-F1 was 78.9. The change is within one SD, so the detector was not relying on the examiner's voice.
+- **Per-fold scores are much noisier.** Averaged over the 50 individual test folds, macro-F1 is similar but varies far more: 82.9 ± 12.7 for ReadText and 79.7 ± 14.2 for dialogue.
 
-Mean confusion matrices per seed (attention head, 0.5 threshold):
+Mean confusion matrices per seed (0.5 threshold):
 
 | ReadText | pred HC | pred PD |
 |---|---|---|
-| true HC (21) | 18.3 | 2.7 |
-| true PD (16) | 3.3 | 12.7 |
+| true HC (21) | 20.2 | 0.8 |
+| true PD (16) | 4.9 | 11.1 |
 
 | SpontaneousDialogue | pred HC | pred PD |
 |---|---|---|
-| true HC (21) | 17.2 | 3.8 |
+| true HC (21) | 18.4 | 2.6 |
 | true PD (15) | 4.2 | 10.8 |
 
 ### Anonymised speech: kNN-VC
 
-Two models, each tested on original speech and on the same speakers' kNN-VC conversions. Macro-F1 is given as attention head / logistic regression.
+Two models, each tested on original speech and on the same speakers' kNN-VC conversions (macro-F1):
 
 | Task | Model | Tested on original | Tested on kNN-VC |
 |---|---|---|---|
-| ReadText | Original: trained on original speech | **83.4 ± 3.4 / 83.6 ± 3.1** | 50.3 ± 6.1 / 66.6 ± 4.3 |
-| ReadText | Augmented: trained on original + kNN-VC speech | 81.5 ± 4.3 / 82.8 ± 3.4 | **72.1 ± 4.9 / 76.6 ± 4.5** |
-| SpontaneousDialogue | Original: trained on original speech | **77.0 ± 5.8 / 80.2 ± 3.6** | 44.3 ± 7.7 / 52.2 ± 5.9 |
-| SpontaneousDialogue | Augmented: trained on original + kNN-VC speech | 76.6 ± 3.9 / 75.1 ± 3.9 | **73.8 ± 5.6 / 75.9 ± 5.7** |
+| ReadText | Original: trained on original speech | **83.6 ± 3.1** | 66.6 ± 4.3 |
+| ReadText | Augmented: trained on original + kNN-VC speech | 82.8 ± 3.4 | **76.6 ± 4.5** |
+| SpontaneousDialogue | Original: trained on original speech | **80.2 ± 3.6** | 52.2 ± 5.9 |
+| SpontaneousDialogue | Augmented: trained on original + kNN-VC speech | 75.1 ± 3.9 | **75.9 ± 5.7** |
 
-- **The original model fails on converted speech.** Macro-F1 drops to 44–67, close to chance for the attention head. AUC stays at 77–83, so the scores still rank PD above HC, but they are pushed towards PD. At the 0.5 threshold, the model flags 82–97% of PD recordings but clears only 16–55% of HC recordings.
-- **VC augmentation makes the detector work on converted speech.** The augmented model reaches 72–77 macro-F1 on kNN-VC speech, a gain of 10–30 points, with balanced sensitivity (66–71%) and specificity (77–86%).
-- **It costs little on original speech.** Original-speech macro-F1 stays within one SD of the original model (81.5 / 82.8 vs 83.4 / 83.6 on ReadText, 76.6 vs 77.0 on dialogue with the attention head). Logistic regression on dialogue drops the most, by 5 points (80.2 → 75.1).
-- **The gain is mostly calibration, not better ranking.** On converted speech, the augmented model's AUC (76–80) is about the same as the original model's (77–83). Augmentation moves the scores of converted speech back to a usable threshold rather than recovering lost PD information. On ReadText, converted speech still scores 6–9 points below original speech; on dialogue the two are within 3 points.
+- **The original model fails on converted speech.**
+  - Macro-F1 drops by 17 points on ReadText and 28 on dialogue.
+  - AUC stays at 83 and 77, so the scores still rank PD above HC; they are just pushed towards PD.
+  - At the 0.5 threshold, the model flags 82–88% of PD recordings but clears only 30–55% of HC recordings.
+- **VC augmentation makes the detector work on converted speech.** The augmented model reaches 76.6 (ReadText) and 75.9 (dialogue) on kNN-VC speech, gains of 10 and 24 points, with balanced sensitivity (66–71%) and specificity (81–86%).
+- **The cost on original speech depends on the task.**
+  - ReadText loses 0.8 points (83.6 → 82.8), well within one SD.
+  - Dialogue loses 5.1 points (80.2 → 75.1), slightly more than one SD.
+- **The gain is mostly calibration, not better ranking.**
+  - On converted speech, the augmented model's AUC (77.6 ReadText, 80.2 dialogue) is about the same as the original model's (82.6, 77.2).
+  - Augmentation moves converted speech's scores back to a usable threshold rather than recovering lost PD information.
+  - With augmentation, converted ReadText still scores 6 points below original ReadText, while dialogue scores the same on both.
 
-Mean confusion matrices per seed for the augmented model (attention head, 0.5 threshold), on original and kNN-VC speech:
+Mean confusion matrices per seed for the augmented model (0.5 threshold), on original and kNN-VC speech:
 
 | ReadText | pred HC (original) | pred PD (original) | pred HC (kNN-VC) | pred PD (kNN-VC) |
 |---|---|---|---|---|
-| true HC (21) | 18.6 | 2.4 | 16.2 | 4.8 |
-| true PD (16) | 4.2 | 11.8 | 5.3 | 10.7 |
+| true HC (21) | 19.9 | 1.1 | 18.1 | 2.9 |
+| true PD (16) | 4.9 | 11.1 | 5.4 | 10.6 |
 
 | SpontaneousDialogue | pred HC (original) | pred PD (original) | pred HC (kNN-VC) | pred PD (kNN-VC) |
 |---|---|---|---|---|
-| true HC (21) | 16.8 | 4.2 | 16.1 | 4.9 |
-| true PD (15) | 4.0 | 11.0 | 4.3 | 10.7 |
+| true HC (21) | 16.7 | 4.3 | 16.9 | 4.1 |
+| true PD (15) | 4.4 | 10.6 | 4.3 | 10.7 |
 
-On kNN-VC speech, the augmented model makes about 3.5 more errors per seed on ReadText (10.1 vs 6.6, mostly controls flagged as PD) and about 1 more on dialogue (9.2 vs 8.2). The logistic-regression matrices are in each `summary.json`.
+On kNN-VC speech, the augmented model makes about 2 more errors per seed on ReadText (8.3 vs 6.0, mostly controls flagged as PD) and the same number on dialogue (8.4 vs 8.7).
 
 Full metrics are in [`results/results.md`](results/results.md) (original model) and [`results_augmented/results.md`](results_augmented/results.md) (augmented model).
 
@@ -115,10 +120,10 @@ kNN-VC targets come from [LibriSpeech](https://www.openslr.org/12/) test-clean: 
 
 [`scripts/train_eval.py`](scripts/train_eval.py)
 
-**Classifiers**
-- **Self-attention (`self_ssl`)**: single-head self-attention → mean over time → LayerNorm → Swish → Linear(1024→2), about 4.2M parameters. It is trained with AdamW (lr 4e-4), cosine decay over 5 epochs, batch size 8 and cross-entropy, as in the paper.
-- **Logistic regression**: time-averaged features → standardise → L2 logistic regression (C = 0.01, not tuned).
-- **Shared settings:** both classifiers standardise features with the median and SD of healthy-control frames in the training fold (Gimeno-Gómez et al., Eq. 3). Both also weight the loss so every speaker, and both classes, carry equal total weight.
+**Classifier**
+- **Logistic regression:** each 30 s chunk is averaged over time into one 1024-dimensional vector, standardised on the training fold, and classified with L2 logistic regression (C = 0.01, not tuned). Training takes seconds.
+- **Loss weights** give every speaker, and both classes, equal total weight.
+- **Normalisation:** Gimeno-Gómez et al. normalise features with the median and SD of healthy-control frames (Eq. 3). That is a per-dimension shift and scale, which the standardisation absorbs after time-averaging, so it is not applied separately.
 
 **Evaluation**
 - **Training samples are 30 s chunks; predictions are per recording.** A recording's prediction is the average of its chunks' P(PD), thresholded at 0.5.
@@ -201,7 +206,7 @@ Approximate runtimes on one RTX 5000 Ada GPU:
 | Examiner removal | ~3 min |
 | kNN-VC conversion | ~2 min |
 | Each feature extraction | ~1 min (2.2 GB of float16 features per set) |
-| Training: original model / augmented model | ~15 / ~30 min (the augmented run needs ~20 GB of GPU memory) |
+| Training: original model / augmented model | ~15 / ~30 s (CPU) |
 
 A new conversion writes its target log to `anon/knnvc/conversion_log.csv`. The run reported here is tracked as `metadata/knnvc_targets.csv`.
 
