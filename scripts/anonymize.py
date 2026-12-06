@@ -16,7 +16,9 @@ Input is the processed dataset (ReadText + examiner-free SpontaneousDialogue), p
 PD features (16 kHz, EBU R128 -23 LUFS) before conversion. Outputs mirror the dataset layout, so
 extract_features.py reads them directly:
   <out_dir>/<task>/<HC|PD>/<same name>.wav   16 kHz, 16-bit
-  <out_dir>/conversion_log.csv               source file, task, gender, target speaker, durations
+  <out_dir>/conversion_log.csv               one row per recording: participant, group, gender, task,
+                                             LibriSpeech target speaker/gender (knnvc), durations
+The kNN-VC log of the reported run is tracked as results_knnvc/target_assignment.csv.
 
 Usage:
   python anonymize.py --mode knnvc --data_dir mdvr-kcl-dataset/processed \
@@ -138,16 +140,18 @@ def main():
             dst = args.out_dir / task / src.parent.name / src.name
             dst.parent.mkdir(parents=True, exist_ok=True)
             sf.write(dst, out, SR, subtype="PCM_16")
-            rows.append(dict(task=task, source_file=src.name, speaker=sid, gender=g,
-                             target=tgt.stem if tgt is not None else "",
+            tgt_gender, _, tgt_spk = tgt.stem.partition("_") if tgt is not None else ("", "", "")
+            rows.append(dict(speaker=sid, group=src.parent.name, speaker_gender=g, task=task, source_file=src.name,
+                             librispeech_speaker=tgt_spk, librispeech_gender=tgt_gender,
                              duration_in_s=round(len(wav) / SR, 2), duration_out_s=round(len(out) / SR, 2)))
-            print(f"{task}/{src.name} -> {rows[-1]['target'] or 'resynth'} ({time.time() - t0:.0f}s)", flush=True)
+            print(f"{task}/{src.name} -> {tgt.stem if tgt is not None else 'resynth'} ({time.time() - t0:.0f}s)",
+                  flush=True)
 
     log = pd.DataFrame(rows)
     log.to_csv(args.out_dir / "conversion_log.csv", index=False)
     print(f"done: {len(log)} recordings in {time.time() - t0:.0f}s")
     if args.mode == "knnvc":
-        print(log.groupby("gender").target.agg(["nunique", "size"]))
+        print(log.groupby("speaker_gender").librispeech_speaker.agg(["nunique", "size"]))
 
 
 if __name__ == "__main__":

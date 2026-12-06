@@ -8,8 +8,12 @@ Pipeline (following Gimeno-Gomez et al., arXiv 2412.02006, Sec. IV-A / V-D):
   5. run frozen XLS-R 300M, keep the output of transformer layer 7 (1024-dim, 20 ms frames)
   6. save one float16 .npy per chunk + a metadata CSV
 
+The input is any folder with the dataset layout <task>/<HC|PD>/*.wav: the processed dataset
+(examiner removed, from diarize_dialogue.py) or an anonymised copy (from anonymize.py).
+
 Usage:
-  python extract_features.py --data_dir <26-29_09_2017_KCL> --out_dir <features> [--device cuda:0]
+  python extract_features.py --data_dir mdvr-kcl-dataset/processed --out_dir features [--device cuda:0]
+  python extract_features.py --data_dir anon/knnvc --out_dir features_knnvc
 """
 import argparse
 import re
