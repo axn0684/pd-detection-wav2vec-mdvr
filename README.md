@@ -54,6 +54,20 @@ Two models, each tested on original speech and on the same speakers' kNN-VC conv
 - **It costs little on original speech.** Original-speech macro-F1 stays within one SD of the original model (81.5 / 82.8 vs 83.4 / 83.6 on ReadText, 76.6 vs 77.0 on dialogue with the attention head). Logistic regression on dialogue drops the most, by 5 points (80.2 → 75.1).
 - **The gain is mostly calibration, not better ranking.** On converted speech, the augmented model's AUC (76–80) is about the same as the original model's (77–83). Augmentation moves the scores of converted speech back to a usable threshold rather than recovering lost PD information. On ReadText, converted speech still scores 6–9 points below original speech; on dialogue the two are within 3 points.
 
+Mean confusion matrices per seed for the augmented model (attention head, 0.5 threshold), on original and kNN-VC speech:
+
+| ReadText | pred HC (original) | pred PD (original) | pred HC (kNN-VC) | pred PD (kNN-VC) |
+|---|---|---|---|---|
+| true HC (21) | 18.6 | 2.4 | 16.2 | 4.8 |
+| true PD (16) | 4.2 | 11.8 | 5.3 | 10.7 |
+
+| SpontaneousDialogue | pred HC (original) | pred PD (original) | pred HC (kNN-VC) | pred PD (kNN-VC) |
+|---|---|---|---|---|
+| true HC (21) | 16.8 | 4.2 | 16.1 | 4.9 |
+| true PD (15) | 4.0 | 11.0 | 4.3 | 10.7 |
+
+On kNN-VC speech, the augmented model makes about 2 more errors per seed on ReadText (mostly controls flagged as PD) and about 1 more on dialogue. The logistic-regression matrices are in each `summary.json`.
+
 Full metrics are in [`results/results.md`](results/results.md) (original model) and [`results_augmented/results.md`](results_augmented/results.md) (augmented model).
 
 ## Data
