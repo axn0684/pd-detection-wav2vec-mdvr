@@ -14,15 +14,19 @@ Evaluation
   * one prediction per recording = mean of its chunk P(PD), threshold 0.5
   * per seed, metrics over all out-of-fold recording predictions; reported as mean +- sd over seeds
 
-Train and test features can differ (Franzreb et al.'s PDD-O / PDD-A settings): models are trained
-on --feat_dir and score the held-out speakers' chunks in every --test set (matched by speaker and
-chunk index), normalised with the training set's HC statistics. Without --test, the test set is
---feat_dir itself.
+Test sets and augmentation
+  * --test name=feature_dir ...: every trained model scores the held-out speakers' chunks in each
+    test set (matched by speaker and chunk index), normalised with the training fold's HC
+    statistics. Without --test, the test set is --feat_dir itself.
+  * --augment feature_dir: VC data augmentation. The training speakers' chunks from this feature
+    set (e.g. their kNN-VC conversions) are added to every training fold, so each training speaker
+    appears once in their own voice and once in a target voice. Held-out speakers are never added.
+    The HC statistics and speaker weights are computed over the combined training set.
 
 Usage:
-  python train_eval.py --feat_dir features --out_dir results [--device cuda:0]
-  python train_eval.py --feat_dir features --out_dir results \
-      --test original=features knnvc=features_knnvc resynth=features_resynth
+  python train_eval.py --feat_dir features --out_dir results --test original=features knnvc=features_knnvc
+  python train_eval.py --feat_dir features --augment features_knnvc --out_dir results_augmented \
+      --test original=features knnvc=features_knnvc
 """
 import argparse
 import json
@@ -140,17 +144,21 @@ def load_chunks(meta, feat_dir, device):
     return torch.from_numpy(np.stack([np.load(feat_dir / p) for p in meta.path])).to(device)  # fp16
 
 
-def run_task(task, meta, feat_dir, test_dirs, device):
+def aligned_chunks(meta, task, feat_dir, device):
+    """Load the chunks of another feature set in the order of `meta` (same speaker and chunk index)."""
+    other = pd.read_csv(feat_dir / "metadata.csv")
+    other = meta[["speaker", "chunk"]].merge(other[other.task == task], on=["speaker", "chunk"], how="left")
+    assert other.path.notna().all(), f"{feat_dir}: chunks missing for {task}"
+    return load_chunks(other, feat_dir, device)
+
+
+def run_task(task, meta, feat_dir, test_dirs, device, augment_dir=None):
     meta = meta[meta.task == task].reset_index(drop=True)
     print(f"\n=== {task}: {meta.speaker.nunique()} speakers, {len(meta)} chunks", flush=True)
     X_all = load_chunks(meta, feat_dir, device)
     y_all = torch.tensor(meta.label.to_numpy(), device=device)
-    tests = {}
-    for name, d in test_dirs.items():  # same chunks as the training set, in the same order
-        tm = pd.read_csv(d / "metadata.csv")
-        tm = meta[["speaker", "chunk"]].merge(tm[tm.task == task], on=["speaker", "chunk"], how="left")
-        assert tm.path.notna().all(), f"{name}: chunks missing for {task}"
-        tests[name] = load_chunks(tm, d, device)
+    tests = {name: aligned_chunks(meta, task, d, device) for name, d in test_dirs.items()}
+    X_aug = aligned_chunks(meta, task, augment_dir, device) if augment_dir else None
     rec = meta.groupby("speaker", as_index=False).agg(label=("label", "first"))
 
     rows = []
@@ -163,13 +171,19 @@ def run_task(task, meta, feat_dir, test_dirs, device):
             assert not set(meta.speaker[tr]) & set(meta.speaker[te])
             tr_t, te_t = torch.from_numpy(tr).to(device), torch.from_numpy(te).to(device)
 
-            med, std = hc_normaliser(X_all[tr_t], y_all[tr_t])
-            X_tr = ((X_all[tr_t].float() - med) / std).half()
-            w_tr = sample_weights(meta[tr])
+            X_raw, y_tr, meta_tr = X_all[tr_t], y_all[tr_t], meta[tr]
+            if X_aug is not None:  # training speakers again, in their converted voice
+                X_raw = torch.cat([X_raw, X_aug[tr_t]])
+                y_tr = torch.cat([y_tr, y_tr])
+                meta_tr = pd.concat([meta_tr, meta_tr], ignore_index=True)
+            med, std = hc_normaliser(X_raw, y_tr)
+            X_tr = ((X_raw.float() - med) / std).half()
+            del X_raw
+            w_tr = sample_weights(meta_tr.reset_index(drop=True))
 
-            model = train_attn_head(X_tr, y_all[tr_t], torch.tensor(w_tr, device=device, dtype=torch.float32),
+            model = train_attn_head(X_tr, y_tr, torch.tensor(w_tr, device=device, dtype=torch.float32),
                                     seed * 100 + fold, device)
-            clf = fit_logreg(X_tr, meta.label[tr], w_tr)
+            clf = fit_logreg(X_tr, meta_tr.label.to_numpy(), w_tr)
             for test_name, X_test in tests.items():
                 X_te = ((X_test[te_t].float() - med) / std).half()
                 preds = {"attn_head": predict_attn_head(model, X_te), "logreg": predict_logreg(clf, X_te)}
@@ -222,6 +236,8 @@ def main():
     ap.add_argument("--out_dir", required=True, type=Path)
     ap.add_argument("--device", default="cuda:0")
     ap.add_argument("--tasks", nargs="+", default=TASKS, choices=TASKS)
+    ap.add_argument("--augment", type=Path, default=None,
+                    help="feature_dir whose training-speaker chunks are added to every training fold")
     ap.add_argument("--test", nargs="+", default=None,
                     help="name=feature_dir test sets (default: the training features, named 'original')")
     args = ap.parse_args()
@@ -232,7 +248,7 @@ def main():
 
     summary = {}
     for task in args.tasks:
-        chunks, recs = run_task(task, meta, args.feat_dir, tests, args.device)
+        chunks, recs = run_task(task, meta, args.feat_dir, tests, args.device, args.augment)
         chunks.to_csv(args.out_dir / f"{task}_chunk_predictions.csv", index=False)
         recs.to_csv(args.out_dir / f"{task}_recording_predictions.csv", index=False)
         summary[task] = {t: summarise(g) for t, g in recs.groupby("test_set", sort=False)}
@@ -240,7 +256,8 @@ def main():
     (args.out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
     table = results_table(summary)
     (args.out_dir / "results.md").write_text(
-        "Per-recording metrics (%), mean ± SD over 10 seeds of speaker-level 5-fold CV.\n\n" + table + "\n")
+        f"Trained on `{args.feat_dir}`" + (f" + `{args.augment}` (augmentation)" if args.augment else "")
+        + ". Per-recording metrics (%), mean ± SD over 10 seeds of speaker-level 5-fold CV.\n\n" + table + "\n")
     print("\n" + table)
     for task, by_test in summary.items():
         for test, res in by_test.items():

@@ -1,13 +1,13 @@
 # Parkinson's disease detection from original and anonymised speech (MDVR-KCL)
 
-PD vs healthy-control (HC) detection on the [MDVR-KCL](https://zenodo.org/records/2867216) phone-recording dataset, before and after speaker anonymisation. The detector uses frozen XLS-R (wav2vec 2.0) layer-7 features with the `self_ssl` head of [Gimeno-Gómez et al.](https://arxiv.org/abs/2412.02006). Anonymisation follows [Franzreb et al.](https://arxiv.org/abs/2603.07544): speech is converted with kNN-VC, and the detector is evaluated on the converted speech.
+PD vs healthy-control (HC) detection on the [MDVR-KCL](https://zenodo.org/records/2867216) phone-recording dataset, before and after speaker anonymisation. The detector uses frozen XLS-R (wav2vec 2.0) layer-7 features with the `self_ssl` head of [Gimeno-Gómez et al.](https://arxiv.org/abs/2412.02006). Speech is anonymised with kNN-VC, following [Franzreb et al.](https://arxiv.org/abs/2603.07544). The converted speech is used both as a test set and as training data augmentation.
 
 The pipeline has four steps:
 
 1. **Examiner removal:** the examiner's voice is cut out of the dialogue recordings ([`diarize_dialogue.py`](scripts/diarize_dialogue.py)).
 2. **Features:** frozen XLS-R layer 7 on 30 s chunks ([`extract_features.py`](scripts/extract_features.py)).
 3. **Baseline:** PD detection on original speech ([`train_eval.py`](scripts/train_eval.py)).
-4. **Anonymisation:** kNN-VC with LibriSpeech target speakers, then PD detection on the converted speech ([`anonymize.py`](scripts/anonymize.py), [`train_eval.py`](scripts/train_eval.py)).
+4. **Anonymisation:** each recording is converted to a LibriSpeech target voice with kNN-VC ([`anonymize.py`](scripts/anonymize.py)). A second model is trained on original plus converted speech (VC as data augmentation), and both models are tested on original and converted speech ([`train_eval.py`](scripts/train_eval.py)).
 
 ## Results
 
@@ -40,29 +40,21 @@ Mean confusion matrices per seed (attention head, 0.5 threshold):
 
 ### Anonymised speech: kNN-VC
 
-Macro-F1, given as attention head / logistic regression:
+Two models, each tested on original speech and on the same speakers' kNN-VC conversions. Macro-F1 is given as attention head / logistic regression.
 
-| Task | Anonymiser | PDD-O: train original, test anonymised | PDD-A: train and test anonymised | Train anonymised, test original |
-|---|---|---|---|---|
-| ReadText | None | **83.4 ± 3.4 / 83.6 ± 3.1** | — | — |
-| ReadText | kNN-VCr | 44.6 ± 7.7 / 54.4 ± 5.8 | 86.8 ± 4.1 / 87.0 ± 2.9 | 82.4 ± 4.8 / 79.4 ± 3.8 |
-| ReadText | kNN-VC | 50.3 ± 6.1 / 66.6 ± 4.3 | **69.4 ± 4.4 / 74.1 ± 4.0** | 70.3 ± 5.3 / 76.2 ± 3.8 |
-| SpontaneousDialogue | None | **77.0 ± 5.8 / 80.2 ± 3.6** | — | — |
-| SpontaneousDialogue | kNN-VCr | 63.1 ± 6.1 / 70.8 ± 4.6 | 81.8 ± 4.3 / 83.1 ± 2.7 | 81.0 ± 4.6 / 78.3 ± 5.2 |
-| SpontaneousDialogue | kNN-VC | 44.3 ± 7.7 / 52.2 ± 5.9 | **72.4 ± 5.7 / 70.1 ± 4.8** | 68.8 ± 9.6 / 67.0 ± 3.3 |
+| Task | Model | Tested on original | Tested on kNN-VC |
+|---|---|---|---|
+| ReadText | Original: trained on original speech | **83.4 ± 3.4 / 83.6 ± 3.1** | 50.3 ± 6.1 / 66.6 ± 4.3 |
+| ReadText | Augmented: trained on original + kNN-VC speech | 81.5 ± 4.3 / 82.8 ± 3.4 | **72.1 ± 4.9 / 76.6 ± 4.5** |
+| SpontaneousDialogue | Original: trained on original speech | **77.0 ± 5.8 / 80.2 ± 3.6** | 44.3 ± 7.7 / 52.2 ± 5.9 |
+| SpontaneousDialogue | Augmented: trained on original + kNN-VC speech | 76.6 ± 3.9 / 75.1 ± 3.9 | **73.8 ± 5.6 / 75.9 ± 5.7** |
 
-kNN-VC converts each recording to a LibriSpeech target voice. kNN-VCr resynthesises the recording without changing the voice. PDD-O and PDD-A are the evaluation settings of Franzreb et al.
+- **The original model fails on converted speech.** Macro-F1 drops to 44–67, close to chance for the attention head. AUC stays at 77–83, so the scores still rank PD above HC, but they are pushed towards PD. At the 0.5 threshold, the model flags 82–97% of PD recordings but clears only 16–55% of HC recordings.
+- **VC augmentation makes the detector work on converted speech.** The augmented model reaches 72–77 macro-F1 on kNN-VC speech, a gain of 10–30 points, with balanced sensitivity (66–71%) and specificity (77–86%).
+- **It costs little on original speech.** Original-speech macro-F1 stays within one SD of the original model (81.5 / 82.8 vs 83.4 / 83.6 on ReadText, 76.6 vs 77.0 on dialogue with the attention head). Logistic regression on dialogue drops the most, by 5 points (80.2 → 75.1).
+- **The gain is mostly calibration, not better ranking.** On converted speech, the augmented model's AUC (76–80) is about the same as the original model's (77–83). Augmentation moves the scores of converted speech back to a usable threshold rather than recovering lost PD information. On ReadText, converted speech still scores 6–9 points below original speech; on dialogue the two are within 3 points.
 
-- **A detector trained on original speech fails on anonymised speech, mostly through a shift in its scores.**
-  - On kNN-VC speech, macro-F1 falls to 44–67, but AUC stays at 77–83 (79–90 on kNN-VCr). The scores still rank PD above HC; they are just pushed towards PD.
-  - At the 0.5 threshold, sensitivity is therefore 82–97% and specificity only 16–55%.
-  - Resynthesised audio is clean and wideband, unlike the phone recordings the detector was trained on, and even that alone breaks the threshold.
-- **Retraining on anonymised speech recovers part of the loss.**
-  - With kNN-VC, PDD-A is 10–14 points below the original baseline on ReadText and 5–10 points below on dialogue.
-  - Franzreb et al. lost only 3–7 points on Spanish corpora with same-language targets. Here the English LibriSpeech targets differ from MDVR-KCL in accent, recording conditions and probably age.
-- **Resynthesis alone keeps the PD information.** Trained and tested on kNN-VCr speech, the detector matches or beats the original baseline (86.8 / 87.0 on ReadText, 81.8 / 83.1 on dialogue). The loss under kNN-VC therefore comes from the voice conversion, not from the WavLM features or the vocoder.
-
-Full metrics for every test set are in [`results/results.md`](results/results.md) (trained on original speech), [`results_knnvc/results.md`](results_knnvc/results.md) and [`results_resynth/results.md`](results_resynth/results.md).
+Full metrics are in [`results/results.md`](results/results.md) (original model) and [`results_augmented/results.md`](results_augmented/results.md) (augmented model).
 
 ## Data
 
@@ -90,7 +82,7 @@ kNN-VC targets come from [LibriSpeech](https://www.openslr.org/12/) test-clean: 
 **Effect:**
 - On average 24 s of examiner speech is removed per recording (range 0–56 s), which shortens recordings from 143 s to 118 s. The shortest processed recording is 56 s, and ID33 has no examiner speech.
 - The removed speech has one consistent pitch across recordings (median 127 Hz, IQR 122–134 Hz), as expected from a single examiner.
-- Removal was not checked by ear.
+- The result was checked by listening to the processed recordings.
 
 **Outputs:**
 - The script writes `mdvr-kcl-dataset/processed/`, with the cleaned dialogue next to a link to the unchanged ReadText folder (read speech has no examiner). All later steps read this copy.
@@ -119,15 +111,15 @@ kNN-VC targets come from [LibriSpeech](https://www.openslr.org/12/) test-clean: 
 - **Folds are split by speaker** (`StratifiedGroupKFold`, 5 folds), so no speaker appears in both train and test.
 - **There are 10 seeds;** each seed reshuffles the fold assignment and the model initialisation.
 - **Metrics:** for each seed, metrics are computed over all out-of-fold recording predictions, then reported as mean ± SD across seeds. The EER is threshold-free.
-- **Separate train and test sets.** `--test name=feature_dir` scores each trained model on the same held-out chunks in every test set, normalised with the training set's healthy-control statistics. All conditions therefore share the same folds.
+- **Test sets.** `--test name=feature_dir` scores each trained model on the same held-out chunks in every test set (here original and kNN-VC), normalised with the training fold's healthy-control statistics. All conditions therefore share the same folds.
+- **VC augmentation.** `--augment feature_dir` adds the training speakers' converted chunks to every training fold. Each training speaker then appears twice, once in their own voice and once in a LibriSpeech target voice. Held-out speakers are never added, so no test speaker's audio is seen in any voice. The healthy-control statistics and speaker weights are computed over the combined training set, and each speaker still carries equal total weight.
 
 ### 4. Anonymisation with kNN-VC
 
-[`scripts/anonymize.py`](scripts/anonymize.py), following Franzreb et al.
+[`scripts/anonymize.py`](scripts/anonymize.py). The conversion follows Franzreb et al.
 
 **Conversion**
 - **kNN-VC** ([Baas et al.](https://github.com/bshall/knn-vc)): each WavLM-Large layer-6 frame of the source (20 ms) is replaced by the mean of its 4 nearest frames (cosine similarity) in the target speaker's matching set. The result is vocoded with the prematched HiFi-GAN.
-- **kNN-VCr** (`--mode resynth`): the source's own WavLM features go straight to the vocoder, without voice conversion. It shows how much is lost in the WavLM + vocoder round trip alone.
 - **Input:** the processed dataset (ReadText plus examiner-free dialogue), resampled to 16 kHz and loudness-normalised to −23 LUFS. Each recording is converted as a whole, before chunking.
 - **Long recordings:** WavLM runs on 30 s pieces with 2 s of context on each side, because full attention over a 3-minute recording does not fit in GPU memory. Frame counts match whole-file extraction exactly (mean cosine similarity 0.97).
 - **Output:** the output is normalised to −23 LUFS and written at 16 kHz, in the same layout as the dataset. Output lengths are within 20 ms of the input.
@@ -148,7 +140,7 @@ kNN-VC targets come from [LibriSpeech](https://www.openslr.org/12/) test-clean: 
 
 Each target is used for 1–6 recordings. Only 5 of the 37 participants got the same target for both tasks.
 
-**Which participant maps to which LibriSpeech speaker:** [`results_knnvc/target_assignment.csv`](results_knnvc/target_assignment.csv), one row per converted recording:
+**Which participant maps to which LibriSpeech speaker:** [`metadata/knnvc_targets.csv`](metadata/knnvc_targets.csv), one row per converted recording:
 
 | Column | Meaning |
 |---|---|
@@ -158,9 +150,10 @@ Each target is used for 1–6 recordings. Only 5 of the 37 participants got the 
 | `librispeech_minutes` | Size of that target's matching set |
 | `duration_in_s`, `duration_out_s` | Recording length before and after conversion |
 
-**Evaluation settings,** run with [`train_eval.py`](scripts/train_eval.py) `--test`:
-- **PDD-O:** train on original speech, test on original, kNN-VC and kNN-VCr speech.
-- **PDD-A:** train and test on anonymised speech. Each anonymised-trained model is also tested on original speech.
+**Models,** both trained and tested with [`train_eval.py`](scripts/train_eval.py) on the same folds:
+- **Original:** trained on original speech.
+- **Augmented:** trained on original speech plus the kNN-VC conversions of the same training speakers (`--augment`).
+- Both are tested on original speech and on kNN-VC speech.
 
 ## Reproduce
 
@@ -173,21 +166,18 @@ python scripts/diarize_dialogue.py --data_dir mdvr-kcl-dataset/26-29_09_2017_KCL
 
 # 2. anonymisation (kNN-VC weights are fetched through torch.hub)
 mkdir -p targets/librispeech && curl -fL https://www.openslr.org/resources/12/test-clean.tar.gz | tar -xz -C targets/librispeech
-python scripts/anonymize.py --mode knnvc --data_dir mdvr-kcl-dataset/processed \
+python scripts/anonymize.py --data_dir mdvr-kcl-dataset/processed \
     --target_dir targets/librispeech/LibriSpeech --out_dir anon/knnvc
-python scripts/anonymize.py --mode resynth --data_dir mdvr-kcl-dataset/processed --out_dir anon/resynth
 
 # 3. features
 python scripts/extract_features.py --data_dir mdvr-kcl-dataset/processed --out_dir features
 python scripts/extract_features.py --data_dir anon/knnvc --out_dir features_knnvc
-python scripts/extract_features.py --data_dir anon/resynth --out_dir features_resynth
 
-# 4. baseline + PDD-O: train on original, test on all three
+# 4. original model (baseline) and augmented model, both tested on original and kNN-VC speech
 python scripts/train_eval.py --feat_dir features --out_dir results \
-    --test original=features knnvc=features_knnvc resynth=features_resynth
-#    PDD-A: train on anonymised, test on anonymised and original
-python scripts/train_eval.py --feat_dir features_knnvc --out_dir results_knnvc --test knnvc=features_knnvc original=features
-python scripts/train_eval.py --feat_dir features_resynth --out_dir results_resynth --test resynth=features_resynth original=features
+    --test original=features knnvc=features_knnvc
+python scripts/train_eval.py --feat_dir features --augment features_knnvc --out_dir results_augmented \
+    --test original=features knnvc=features_knnvc
 ```
 
 Approximate runtimes on one RTX 5000 Ada GPU:
@@ -195,25 +185,25 @@ Approximate runtimes on one RTX 5000 Ada GPU:
 | Step | Time |
 |---|---|
 | Examiner removal | ~3 min |
-| Each conversion | 1–2 min |
+| kNN-VC conversion | ~2 min |
 | Each feature extraction | ~1 min (2.2 GB of float16 features per set) |
-| Each training run | ~20 min |
+| Training: original model / augmented model | ~15 / ~30 min (the augmented run needs ~20 GB of GPU memory) |
 
-`anon/knnvc/conversion_log.csv` is the untracked copy of `target_assignment.csv`.
+A new conversion writes its target log to `anon/knnvc/conversion_log.csv`. The run reported here is tracked as `metadata/knnvc_targets.csv`.
 
 ## Outputs
 
 | Path | Contents |
 |---|---|
-| [`results/`](results/) | Trained on original speech; tested on original, kNN-VC and kNN-VCr speech |
-| [`results_knnvc/`](results_knnvc/), [`results_resynth/`](results_resynth/) | Trained on kNN-VC / kNN-VCr speech; tested on that speech and on original speech |
+| [`results/`](results/) | Original model: trained on original speech; tested on original and kNN-VC speech |
+| [`results_augmented/`](results_augmented/) | Augmented model: trained on original + kNN-VC speech; tested on original and kNN-VC speech |
 | `*/results.md` | All metrics per task, test set and model |
 | `*/summary.json` | Metrics, confusion matrices and per-fold F1 |
 | `*/<task>_recording_predictions.csv` | P(PD) for each test set, model, seed, fold and recording |
 | `*/<task>_chunk_predictions.csv` | The same at chunk level |
 | `results/diarization_segments.csv` | Examiner and participant speech segments in each dialogue recording |
 | `results/diarization_recordings.csv` | Per dialogue recording: duration before and after, speech per speaker, turns removed |
-| `results_knnvc/target_assignment.csv` | Participant → LibriSpeech target speaker for each converted recording |
+| `metadata/knnvc_targets.csv` | Participant → LibriSpeech target speaker for each converted recording |
 | `metadata/speaker_gender.csv` | Participant gender, used for target selection |
 
 Audio, features and target corpora stay out of git (`mdvr-kcl-dataset/`, `anon/`, `features*/`, `targets/`).

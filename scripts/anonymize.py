@@ -1,13 +1,10 @@
 """Anonymise MDVR-KCL with kNN-VC (Baas et al., 2023), following Franzreb et al. (arXiv 2603.07544).
 
-Modes
-  knnvc   : WavLM-Large layer-6 features of the source are replaced, frame by frame, by the mean of
-            their k=4 nearest neighbours (cosine) in the target speaker's matching set, then vocoded
-            with the prematched HiFi-GAN.
-  resynth : kNN-VCr in the paper. The source's own WavLM features go straight to the vocoder
-            (no matching), which isolates the information lost by the WavLM + vocoder round trip.
+WavLM-Large layer-6 features of the source are replaced, frame by frame, by the mean of their k=4
+nearest neighbours (cosine) in the target speaker's matching set, then vocoded with the prematched
+HiFi-GAN. The converted speech is used as training augmentation and as a test set (train_eval.py).
 
-Targets (knnvc only): LibriSpeech test-clean, 20 female and 20 male speakers with ~8 min each. These
+Targets: LibriSpeech test-clean, 20 female and 20 male speakers with ~8 min each. These
 speakers are unseen by the prematched vocoder (trained on train-clean-100). As in the paper, a target
 of the same gender as the source is drawn at random for every recording; each target's matching set
 is all of its test-clean audio, cached once. Source gender comes from metadata/speaker_gender.csv.
@@ -17,13 +14,12 @@ PD features (16 kHz, EBU R128 -23 LUFS) before conversion. Outputs mirror the da
 extract_features.py reads them directly:
   <out_dir>/<task>/<HC|PD>/<same name>.wav   16 kHz, 16-bit
   <out_dir>/conversion_log.csv               one row per recording: participant, group, gender, task,
-                                             LibriSpeech target speaker/gender (knnvc), durations
-The kNN-VC log of the reported run is tracked as results_knnvc/target_assignment.csv.
+                                             LibriSpeech target speaker/gender, durations
+The kNN-VC log of the reported run is tracked as metadata/knnvc_targets.csv.
 
 Usage:
-  python anonymize.py --mode knnvc --data_dir mdvr-kcl-dataset/processed \
+  python anonymize.py --data_dir mdvr-kcl-dataset/processed \
       --target_dir targets/librispeech/LibriSpeech --out_dir anon/knnvc
-  python anonymize.py --mode resynth --data_dir mdvr-kcl-dataset/processed --out_dir anon/resynth
 """
 import argparse
 import time
@@ -98,22 +94,19 @@ def target_matching_sets(knnvc, root: Path, cache_dir: Path) -> dict[str, list[P
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", required=True, choices=["knnvc", "resynth"])
     ap.add_argument("--data_dir", required=True, type=Path)
     ap.add_argument("--out_dir", required=True, type=Path)
-    ap.add_argument("--target_dir", type=Path, help="LibriSpeech root holding SPEAKERS.TXT and test-clean/")
+    ap.add_argument("--target_dir", required=True, type=Path,
+                    help="LibriSpeech root holding SPEAKERS.TXT and test-clean/")
     ap.add_argument("--cache_dir", type=Path, default=Path("targets/librispeech_wavlm"))
     ap.add_argument("--gender_csv", type=Path, default=Path("metadata/speaker_gender.csv"))
     ap.add_argument("--device", default="cuda:0")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
-    if args.mode == "knnvc" and args.target_dir is None:
-        ap.error("--target_dir is required for --mode knnvc")
 
     knnvc = load_knnvc(args.device)
-    if args.mode == "knnvc":
-        targets = target_matching_sets(knnvc, args.target_dir, args.cache_dir)
-        loaded = {}
+    targets = target_matching_sets(knnvc, args.target_dir, args.cache_dir)
+    loaded = {}
     gender = pd.read_csv(args.gender_csv).set_index("speaker").gender
     rng = np.random.default_rng(args.seed)
 
@@ -125,14 +118,10 @@ def main():
             wav, _ = load_audio(src)
             with torch.inference_mode():
                 query = wavlm_features(knnvc, wav)
-                if args.mode == "knnvc":
-                    tgt = targets[g][rng.integers(len(targets[g]))]
-                    if tgt not in loaded:
-                        loaded[tgt] = torch.load(tgt).to(args.device).float()
-                    out = knnvc.match(query, loaded[tgt], topk=TOPK)
-                else:
-                    tgt = None
-                    out = knnvc.vocode(query[None]).cpu().squeeze()
+                tgt = targets[g][rng.integers(len(targets[g]))]
+                if tgt not in loaded:
+                    loaded[tgt] = torch.load(tgt).to(args.device).float()
+                out = knnvc.match(query, loaded[tgt], topk=TOPK)
             out = out.numpy().astype(np.float32)
             # same loudness target as the PD pipeline; leave headroom so the 16-bit file does not clip
             out = pyln.normalize.loudness(out, pyln.Meter(SR).integrated_loudness(out), -23.0)
@@ -140,18 +129,16 @@ def main():
             dst = args.out_dir / task / src.parent.name / src.name
             dst.parent.mkdir(parents=True, exist_ok=True)
             sf.write(dst, out, SR, subtype="PCM_16")
-            tgt_gender, _, tgt_spk = tgt.stem.partition("_") if tgt is not None else ("", "", "")
+            tgt_gender, _, tgt_spk = tgt.stem.partition("_")
             rows.append(dict(speaker=sid, group=src.parent.name, speaker_gender=g, task=task, source_file=src.name,
                              librispeech_speaker=tgt_spk, librispeech_gender=tgt_gender,
                              duration_in_s=round(len(wav) / SR, 2), duration_out_s=round(len(out) / SR, 2)))
-            print(f"{task}/{src.name} -> {tgt.stem if tgt is not None else 'resynth'} ({time.time() - t0:.0f}s)",
-                  flush=True)
+            print(f"{task}/{src.name} -> {tgt.stem} ({time.time() - t0:.0f}s)", flush=True)
 
     log = pd.DataFrame(rows)
     log.to_csv(args.out_dir / "conversion_log.csv", index=False)
     print(f"done: {len(log)} recordings in {time.time() - t0:.0f}s")
-    if args.mode == "knnvc":
-        print(log.groupby("speaker_gender").librispeech_speaker.agg(["nunique", "size"]))
+    print(log.groupby("speaker_gender").librispeech_speaker.agg(["nunique", "size"]))
 
 
 if __name__ == "__main__":
