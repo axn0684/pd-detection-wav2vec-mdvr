@@ -66,7 +66,7 @@ Mean confusion matrices per seed for the augmented model (attention head, 0.5 th
 | true HC (21) | 16.8 | 4.2 | 16.1 | 4.9 |
 | true PD (15) | 4.0 | 11.0 | 4.3 | 10.7 |
 
-On kNN-VC speech, the augmented model makes about 2 more errors per seed on ReadText (mostly controls flagged as PD) and about 1 more on dialogue. The logistic-regression matrices are in each `summary.json`.
+On kNN-VC speech, the augmented model makes about 3.5 more errors per seed on ReadText (10.1 vs 6.6, mostly controls flagged as PD) and about 1 more on dialogue (9.2 vs 8.2). The logistic-regression matrices are in each `summary.json`.
 
 Full metrics are in [`results/results.md`](results/results.md) (original model) and [`results_augmented/results.md`](results_augmented/results.md) (augmented model).
 
