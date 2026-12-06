@@ -14,8 +14,15 @@ Evaluation
   * one prediction per recording = mean of its chunk P(PD), threshold 0.5
   * per seed, metrics over all out-of-fold recording predictions; reported as mean +- sd over seeds
 
+Train and test features can differ (Franzreb et al.'s PDD-O / PDD-A settings): models are trained
+on --feat_dir and score the held-out speakers' chunks in every --test set (matched by speaker and
+chunk index), normalised with the training set's HC statistics. Without --test, the test set is
+--feat_dir itself.
+
 Usage:
   python train_eval.py --feat_dir features --out_dir results [--device cuda:0]
+  python train_eval.py --feat_dir features --out_dir results \
+      --test original=features knnvc=features_knnvc resynth=features_resynth
 """
 import argparse
 import json
@@ -78,11 +85,14 @@ def predict_attn_head(model, X):
                       for i in range(0, len(X), 32)]).cpu().numpy()
 
 
-def fit_predict_logreg(X_tr, y_tr, w_tr, X_te):
-    m_tr, m_te = X_tr.float().mean(1).cpu().numpy(), X_te.float().mean(1).cpu().numpy()
+def fit_logreg(X_tr, y_tr, w_tr):
     clf = make_pipeline(StandardScaler(), LogisticRegression(C=0.01, max_iter=5000))
-    clf.fit(m_tr, y_tr, logisticregression__sample_weight=w_tr)
-    return clf.predict_proba(m_te)[:, 1]
+    clf.fit(X_tr.float().mean(1).cpu().numpy(), y_tr, logisticregression__sample_weight=w_tr)
+    return clf
+
+
+def predict_logreg(clf, X_te):
+    return clf.predict_proba(X_te.float().mean(1).cpu().numpy())[:, 1]
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -126,11 +136,21 @@ def metrics(y, p):
 
 
 # ----------------------------------------------------------------------------- experiment
-def run_task(task, meta, feat_dir, device):
+def load_chunks(meta, feat_dir, device):
+    return torch.from_numpy(np.stack([np.load(feat_dir / p) for p in meta.path])).to(device)  # fp16
+
+
+def run_task(task, meta, feat_dir, test_dirs, device):
     meta = meta[meta.task == task].reset_index(drop=True)
     print(f"\n=== {task}: {meta.speaker.nunique()} speakers, {len(meta)} chunks", flush=True)
-    X_all = torch.from_numpy(np.stack([np.load(feat_dir / p) for p in meta.path])).to(device)  # fp16
+    X_all = load_chunks(meta, feat_dir, device)
     y_all = torch.tensor(meta.label.to_numpy(), device=device)
+    tests = {}
+    for name, d in test_dirs.items():  # same chunks as the training set, in the same order
+        tm = pd.read_csv(d / "metadata.csv")
+        tm = meta[["speaker", "chunk"]].merge(tm[tm.task == task], on=["speaker", "chunk"], how="left")
+        assert tm.path.notna().all(), f"{name}: chunks missing for {task}"
+        tests[name] = load_chunks(tm, d, device)
     rec = meta.groupby("speaker", as_index=False).agg(label=("label", "first"))
 
     rows = []
@@ -145,22 +165,23 @@ def run_task(task, meta, feat_dir, device):
 
             med, std = hc_normaliser(X_all[tr_t], y_all[tr_t])
             X_tr = ((X_all[tr_t].float() - med) / std).half()
-            X_te = ((X_all[te_t].float() - med) / std).half()
             w_tr = sample_weights(meta[tr])
 
             model = train_attn_head(X_tr, y_all[tr_t], torch.tensor(w_tr, device=device, dtype=torch.float32),
                                     seed * 100 + fold, device)
-            preds = {"attn_head": predict_attn_head(model, X_te),
-                     "logreg": fit_predict_logreg(X_tr, meta.label[tr], w_tr, X_te)}
-
-            for name, p in preds.items():
-                d = meta.loc[te, ["speaker", "label", "chunk"]].assign(p_pd=p, model=name, seed=seed, fold=fold)
-                rows.append(d)
-            del model, X_tr, X_te
+            clf = fit_logreg(X_tr, meta.label[tr], w_tr)
+            for test_name, X_test in tests.items():
+                X_te = ((X_test[te_t].float() - med) / std).half()
+                preds = {"attn_head": predict_attn_head(model, X_te), "logreg": predict_logreg(clf, X_te)}
+                for name, p in preds.items():
+                    d = meta.loc[te, ["speaker", "label", "chunk"]].assign(
+                        p_pd=p, model=name, seed=seed, fold=fold, test_set=test_name)
+                    rows.append(d)
+            del model, X_tr
         print(f"  seed {seed} done ({time.time() - t0:.0f}s)", flush=True)
 
     chunks = pd.concat(rows, ignore_index=True)
-    recs = (chunks.groupby(["model", "seed", "fold", "speaker"], as_index=False)
+    recs = (chunks.groupby(["test_set", "model", "seed", "fold", "speaker"], as_index=False)
             .agg(label=("label", "first"), p_pd=("p_pd", "mean"), n_chunks=("chunk", "size")))
     return chunks, recs
 
@@ -183,14 +204,15 @@ def summarise(recs):
 
 
 def results_table(summary):
-    lines = ["| Task | Model | Macro-F1 | PD F1 | Sensitivity | Specificity | AUC | EER |",
-             "|---|---|---|---|---|---|---|---|"]
-    for task, res in summary.items():
-        for name, s in res.items():
-            m = s["metrics"]
-            cells = [f"{100 * m[k]['mean']:.1f} ± {100 * m[k]['sd']:.1f}"
-                     for k in ["f1_macro", "f1_pd", "sensitivity", "specificity", "auc", "eer"]]
-            lines.append(f"| {task} | {name} | " + " | ".join(cells) + " |")
+    lines = ["| Task | Test set | Model | Macro-F1 | PD F1 | Sensitivity | Specificity | AUC | EER |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    for task, by_test in summary.items():
+        for test, res in by_test.items():
+            for name, s in res.items():
+                m = s["metrics"]
+                cells = [f"{100 * m[k]['mean']:.1f} ± {100 * m[k]['sd']:.1f}"
+                         for k in ["f1_macro", "f1_pd", "sensitivity", "specificity", "auc", "eer"]]
+                lines.append(f"| {task} | {test} | {name} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
 
@@ -200,27 +222,32 @@ def main():
     ap.add_argument("--out_dir", required=True, type=Path)
     ap.add_argument("--device", default="cuda:0")
     ap.add_argument("--tasks", nargs="+", default=TASKS, choices=TASKS)
+    ap.add_argument("--test", nargs="+", default=None,
+                    help="name=feature_dir test sets (default: the training features, named 'original')")
     args = ap.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
     meta = pd.read_csv(args.feat_dir / "metadata.csv")
+    tests = {"original": args.feat_dir} if args.test is None else \
+        {n: Path(p) for n, _, p in (t.partition("=") for t in args.test)}
 
     summary = {}
     for task in args.tasks:
-        chunks, recs = run_task(task, meta, args.feat_dir, args.device)
+        chunks, recs = run_task(task, meta, args.feat_dir, tests, args.device)
         chunks.to_csv(args.out_dir / f"{task}_chunk_predictions.csv", index=False)
         recs.to_csv(args.out_dir / f"{task}_recording_predictions.csv", index=False)
-        summary[task] = summarise(recs)
+        summary[task] = {t: summarise(g) for t, g in recs.groupby("test_set", sort=False)}
 
     (args.out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
     table = results_table(summary)
     (args.out_dir / "results.md").write_text(
         "Per-recording metrics (%), mean ± SD over 10 seeds of speaker-level 5-fold CV.\n\n" + table + "\n")
     print("\n" + table)
-    for task, res in summary.items():
-        for name, s in res.items():
-            print(f"{task:20s} {name:10s} confusion (true HC/PD x pred HC/PD): "
-                  f"{s['confusion_matrix_mean']}  per-fold macro-F1: "
-                  f"{100 * s['f1_macro_per_fold']['mean']:.1f} ± {100 * s['f1_macro_per_fold']['sd']:.1f}")
+    for task, by_test in summary.items():
+        for test, res in by_test.items():
+            for name, s in res.items():
+                print(f"{task:20s} {test:10s} {name:10s} confusion (true HC/PD x pred HC/PD): "
+                      f"{s['confusion_matrix_mean']}  per-fold macro-F1: "
+                      f"{100 * s['f1_macro_per_fold']['mean']:.1f} ± {100 * s['f1_macro_per_fold']['sd']:.1f}")
 
 
 if __name__ == "__main__":
