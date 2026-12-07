@@ -55,7 +55,7 @@ All 37 speakers (21 HC, 16 PD), mean ± SD over 10 seeds.
 
 - **On converted speech, the original model drops 16 points (ReadText) and 8 (dialogue) per recording.** It flags many healthy controls as PD: specificity falls from 90–96% to 59–69%.
 - **Augmentation recovers 9 points on ReadText and 2 on dialogue** on converted speech, with no cost on original speech (within one SD).
-- **The same four PD speakers (ID16, ID17, ID30, ID34) are missed on converted speech in every seed,** which is why some kNN-VC SDs are 0.
+- **Errors on converted speech concentrate on four PD speakers (ID16, ID17, ID30, ID34).** The augmented model misses all four in every seed, which is why some of its kNN-VC SDs are 0. On dialogue it also misses ID02 in 7 of 10 seeds. The original model misses mostly the same speakers.
 
 **Mean confusion matrices per seed** (per recording; rows are true HC / true PD, columns are predicted HC / predicted PD):
 
