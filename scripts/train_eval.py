@@ -43,7 +43,7 @@ TASKS = ["ReadText", "SpontaneousDialogue"]
 C = 0.01
 N_FOLDS, N_SEEDS = 5, 10
 KEY = ["speaker", "chunk"]
-REPORTED = ["f1_macro", "f1_pd", "sensitivity", "specificity", "auc", "eer"]
+REPORTED = ["accuracy", "f1_macro", "f1_pd", "sensitivity", "specificity", "auc", "eer"]
 
 
 # ----------------------------------------------------------------------------- data
@@ -98,7 +98,7 @@ def metrics(y, p):
 def summarise(df):
     """Metrics per seed, then mean (and SD across seeds when there is more than one)."""
     per_seed = [metrics(g.label.to_numpy(), g.p_pd.to_numpy()) for _, g in df.groupby("seed")]
-    out = {k: float(np.mean([m[k] for m in per_seed])) for k in REPORTED + ["accuracy"]}
+    out = {k: float(np.mean([m[k] for m in per_seed])) for k in REPORTED}
     if len(per_seed) > 1:
         out["sd"] = {k: float(np.std([m[k] for m in per_seed], ddof=1)) for k in REPORTED}
     out["confusion_matrix"] = np.mean([m["confusion_matrix"] for m in per_seed], axis=0).round(1).tolist()
@@ -147,8 +147,8 @@ def run_task(task, meta, feat_dir, test_dirs, augment_dir=None, cv=False):
 
 
 def results_table(summary, level):
-    lines = ["| Task | Test set | Macro-F1 | PD F1 | Sensitivity | Specificity | AUC | EER |",
-             "|---|---|---|---|---|---|---|---|"]
+    lines = ["| Task | Test set | Accuracy | Macro-F1 | PD F1 | Sensitivity | Specificity | AUC | EER |",
+             "|---|---|---|---|---|---|---|---|---|"]
     for task, by_test in summary.items():
         for test, s in by_test.items():
             m = s[level]
