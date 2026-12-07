@@ -1,26 +1,30 @@
 """Train and evaluate the PD vs HC classifier on XLS-R layer-7 segment features (MDVR-KCL).
 
-Split
-  The fixed speaker-level split in metadata.csv (stratified by label, 70/30): 25 training speakers
-  and 12 val speakers. Val is the test set; nothing is tuned on it.
+Evaluation
+  * default: the fixed speaker-level split in metadata.csv (stratified by label, 70/30): 25 training
+    speakers and 12 val speakers. Val is the test set; nothing is tuned on it. Single run.
+  * --cv: 5-fold speaker-level cross-validation over all 37 speakers (StratifiedGroupKFold by label),
+    repeated for 10 seeds that reshuffle the folds. Per seed, metrics are computed over all
+    out-of-fold predictions and reported as mean +- SD across seeds.
 
 Classifier
   Each segment (up to 15 s) is averaged over time into one 1024-dim vector, standardised on the
   training set, and classified with L2 logistic regression (C=0.01, not tuned). Loss weights give
   every speaker and both classes equal total weight. One prediction per recording = mean of its
-  segments' P(PD), threshold 0.5. Logistic regression is deterministic, so there is a single run.
+  segments' P(PD), threshold 0.5.
 
 Test sets and augmentation
-  * --test name=feature_dir ...: the trained model scores the val speakers' segments in each test
+  * --test name=feature_dir ...: the trained model scores the test speakers' segments in each test
     set (matched by speaker and segment). Without --test, the test set is --feat_dir itself.
   * --augment feature_dir: VC data augmentation. The training speakers' segments from this feature
     set (e.g. their kNN-VC conversions) are added to the training set, so each training speaker
-    appears once in their own voice and once in a target voice. Val speakers are never added.
+    appears once in their own voice and once in a target voice. Test speakers are never added.
 
 Usage:
-  python train_eval.py --feat_dir features --out_dir results --test original=features knnvc=features_knnvc
-  python train_eval.py --feat_dir features --augment features_knnvc --out_dir results_augmented \\
-      --test original=features knnvc=features_knnvc
+  T="original=features knnvc=features_knnvc"
+  python train_eval.py --feat_dir features --out_dir results --test $T
+  python train_eval.py --feat_dir features --augment features_knnvc --out_dir results_augmented --test $T
+  python train_eval.py --cv --feat_dir features --out_dir results_cv --test $T
 """
 import argparse
 import json
@@ -31,12 +35,15 @@ import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score, recall_score,
                              roc_auc_score, roc_curve)
+from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 TASKS = ["ReadText", "SpontaneousDialogue"]
 C = 0.01
+N_FOLDS, N_SEEDS = 5, 10
 KEY = ["speaker", "chunk"]
+REPORTED = ["f1_macro", "f1_pd", "sensitivity", "specificity", "auc", "eer"]
 
 
 # ----------------------------------------------------------------------------- data
@@ -88,30 +95,53 @@ def metrics(y, p):
     )
 
 
-# ----------------------------------------------------------------------------- experiment
-def run_task(task, meta, feat_dir, test_dirs, augment_dir=None):
-    meta = meta[meta.task == task].reset_index(drop=True)
-    tr, te = (meta.split == "train").to_numpy(), (meta.split == "val").to_numpy()
-    assert not set(meta.speaker[tr]) & set(meta.speaker[te])
-    print(f"=== {task}: train {meta.speaker[tr].nunique()} speakers / {tr.sum()} segments, "
-          f"val {meta.speaker[te].nunique()} speakers / {te.sum()} segments", flush=True)
-    X = segment_means(meta, feat_dir)
+def summarise(df):
+    """Metrics per seed, then mean (and SD across seeds when there is more than one)."""
+    per_seed = [metrics(g.label.to_numpy(), g.p_pd.to_numpy()) for _, g in df.groupby("seed")]
+    out = {k: float(np.mean([m[k] for m in per_seed])) for k in REPORTED + ["accuracy"]}
+    if len(per_seed) > 1:
+        out["sd"] = {k: float(np.std([m[k] for m in per_seed], ddof=1)) for k in REPORTED}
+    out["confusion_matrix"] = np.mean([m["confusion_matrix"] for m in per_seed], axis=0).round(1).tolist()
+    return out
 
-    X_tr, y_tr, meta_tr = X[tr], meta.label[tr].to_numpy(), meta[tr]
-    if augment_dir:  # training speakers again, in their converted voice
-        X_tr = np.concatenate([X_tr, aligned_means(meta, task, augment_dir)[tr]])
-        y_tr = np.concatenate([y_tr, y_tr])
-        meta_tr = pd.concat([meta_tr, meta_tr], ignore_index=True)
-    clf = make_pipeline(StandardScaler(), LogisticRegression(C=C, max_iter=5000))
-    clf.fit(X_tr, y_tr, logisticregression__sample_weight=sample_weights(meta_tr.reset_index(drop=True)))
+
+# ----------------------------------------------------------------------------- experiment
+def splits(meta, cv):
+    """Yield (seed, fold, train mask, test mask) over speakers."""
+    if not cv:
+        yield 0, 0, (meta.split == "train").to_numpy(), (meta.split == "val").to_numpy()
+        return
+    spk = meta.groupby("speaker", as_index=False).agg(label=("label", "first"))
+    for seed in range(N_SEEDS):
+        folds = StratifiedGroupKFold(N_FOLDS, shuffle=True, random_state=seed)
+        for fold, (tr_s, te_s) in enumerate(folds.split(spk, spk.label, groups=spk.speaker)):
+            yield (seed, fold, meta.speaker.isin(spk.speaker[tr_s]).to_numpy(),
+                   meta.speaker.isin(spk.speaker[te_s]).to_numpy())
+
+
+def run_task(task, meta, feat_dir, test_dirs, augment_dir=None, cv=False):
+    meta = meta[meta.task == task].reset_index(drop=True)
+    print(f"=== {task}: {meta.speaker.nunique()} speakers, {len(meta)} segments", flush=True)
+    X = segment_means(meta, feat_dir)
+    y = meta.label.to_numpy()
+    X_aug = aligned_means(meta, task, augment_dir) if augment_dir else None
+    tests = {name: aligned_means(meta, task, d) for name, d in test_dirs.items()}
 
     rows = []
-    for name, d in test_dirs.items():
-        X_test = aligned_means(meta, task, d)[te]
-        rows.append(meta.loc[te, ["speaker", "label", "chunk", "audio_path"]].assign(
-            p_pd=clf.predict_proba(X_test)[:, 1], test_set=name))
+    for seed, fold, tr, te in splits(meta, cv):
+        assert not set(meta.speaker[tr]) & set(meta.speaker[te])
+        X_tr, y_tr, meta_tr = X[tr], y[tr], meta[tr]
+        if X_aug is not None:  # training speakers again, in their converted voice
+            X_tr = np.concatenate([X_tr, X_aug[tr]])
+            y_tr = np.concatenate([y_tr, y_tr])
+            meta_tr = pd.concat([meta_tr, meta_tr], ignore_index=True)
+        clf = make_pipeline(StandardScaler(), LogisticRegression(C=C, max_iter=5000))
+        clf.fit(X_tr, y_tr, logisticregression__sample_weight=sample_weights(meta_tr.reset_index(drop=True)))
+        for name, X_test in tests.items():
+            rows.append(meta.loc[te, ["speaker", "label", "chunk", "audio_path"]].assign(
+                p_pd=clf.predict_proba(X_test[te])[:, 1], test_set=name, seed=seed, fold=fold))
     segs = pd.concat(rows, ignore_index=True)
-    recs = (segs.groupby(["test_set", "speaker"], as_index=False, sort=False)
+    recs = (segs.groupby(["test_set", "seed", "fold", "speaker"], as_index=False, sort=False)
             .agg(label=("label", "first"), p_pd=("p_pd", "mean"), n_segments=("chunk", "size")))
     return segs, recs
 
@@ -122,7 +152,7 @@ def results_table(summary, level):
     for task, by_test in summary.items():
         for test, s in by_test.items():
             m = s[level]
-            cells = [f"{100 * m[k]:.1f}" for k in ["f1_macro", "f1_pd", "sensitivity", "specificity", "auc", "eer"]]
+            cells = [f"{100 * m[k]:.1f}" + (f" ± {100 * m['sd'][k]:.1f}" if "sd" in m else "") for k in REPORTED]
             lines.append(f"| {task} | {test} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -132,6 +162,7 @@ def main():
     ap.add_argument("--feat_dir", required=True, type=Path)
     ap.add_argument("--out_dir", required=True, type=Path)
     ap.add_argument("--tasks", nargs="+", default=TASKS, choices=TASKS)
+    ap.add_argument("--cv", action="store_true", help="5-fold speaker CV x 10 seeds instead of the fixed split")
     ap.add_argument("--augment", type=Path, default=None,
                     help="feature_dir whose training-speaker segments are added to the training set")
     ap.add_argument("--test", nargs="+", default=None,
@@ -144,24 +175,25 @@ def main():
 
     summary = {}
     for task in args.tasks:
-        segs, recs = run_task(task, meta, args.feat_dir, tests, args.augment)
+        segs, recs = run_task(task, meta, args.feat_dir, tests, args.augment, args.cv)
         segs.to_csv(args.out_dir / f"{task}_segment_predictions.csv", index=False)
         recs.to_csv(args.out_dir / f"{task}_recording_predictions.csv", index=False)
-        summary[task] = {
-            t: {"recording": metrics(recs[recs.test_set == t].label.to_numpy(), recs[recs.test_set == t].p_pd.to_numpy()),
-                "segment": metrics(segs[segs.test_set == t].label.to_numpy(), segs[segs.test_set == t].p_pd.to_numpy())}
-            for t in tests}
+        summary[task] = {t: {"recording": summarise(recs[recs.test_set == t]),
+                             "segment": summarise(segs[segs.test_set == t])} for t in tests}
 
     (args.out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
     trained = f"`{args.feat_dir}`" + (f" + `{args.augment}` (augmentation)" if args.augment else "")
-    text = (f"Trained on {trained} (train split); tested on the val split. Logistic regression, metrics in %.\n\n"
+    protocol = (f"{N_FOLDS}-fold speaker cross-validation over all speakers, mean ± SD over {N_SEEDS} seeds"
+                if args.cv else "fixed split, tested on the val speakers")
+    text = (f"Trained on {trained}; {protocol}. Logistic regression, metrics in %.\n\n"
             f"Per recording:\n\n{results_table(summary, 'recording')}\n\n"
             f"Per segment:\n\n{results_table(summary, 'segment')}\n")
     (args.out_dir / "results.md").write_text(text)
     print("\n" + text)
     for task, by_test in summary.items():
         for test, s in by_test.items():
-            print(f"{task:20s} {test:10s} recording confusion (rows true HC/PD): {s['recording']['confusion_matrix']}")
+            print(f"{task:20s} {test:10s} confusion (rows true HC/PD) recording {s['recording']['confusion_matrix']}"
+                  f"  segment {s['segment']['confusion_matrix']}")
 
 
 if __name__ == "__main__":

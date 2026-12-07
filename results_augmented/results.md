@@ -1,4 +1,4 @@
-Trained on `features` + `features_knnvc` (augmentation) (train split); tested on the val split. Logistic regression, metrics in %.
+Trained on `features` + `features_knnvc` (augmentation); fixed split, tested on the val speakers. Logistic regression, metrics in %.
 
 Per recording:
 

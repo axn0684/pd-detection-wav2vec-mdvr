@@ -1,4 +1,4 @@
-Trained on `features` (train split); tested on the val split. Logistic regression, metrics in %.
+Trained on `features`; fixed split, tested on the val speakers. Logistic regression, metrics in %.
 
 Per recording:
 

@@ -4,7 +4,13 @@ PD vs healthy-control (HC) detection on the [MDVR-KCL](https://zenodo.org/record
 
 ## Results
 
-Fixed speaker-level split: the model is trained on 25 speakers and tested on 12 val speakers (7 HC, 5 PD). One recording changes recording-level macro-F1 by about 8 points, so small differences are noise.
+Two evaluations on the same segments:
+- **Fixed split:** train on 25 speakers, test on the 12 val speakers.
+- **5-fold cross-validation:** speaker folds stratified by label over all 37 speakers, repeated with 10 seeds.
+
+### Fixed split
+
+12 test speakers (7 HC, 5 PD). One recording changes recording-level macro-F1 by about 8 points, so small differences are noise.
 
 **Macro-F1 (%), per recording / per segment**
 
@@ -34,6 +40,34 @@ Fixed speaker-level split: the model is trained on 25 speakers and tested on 12 
 
 Full metrics (sensitivity, specificity, AUC, EER): [`results/results.md`](results/results.md) (original model) and [`results_augmented/results.md`](results_augmented/results.md) (augmented model).
 
+### 5-fold cross-validation
+
+All 37 speakers (21 HC, 16 PD), mean ± SD over 10 seeds.
+
+**Macro-F1 (%), per recording / per segment**
+
+| Task | Model | Tested on original | Tested on kNN-VC |
+|---|---|---|---|
+| ReadText | Original | **83.9 ± 3.7 / 80.1 ± 5.0** | 68.3 ± 4.1 / 66.5 ± 2.0 |
+| ReadText | Augmented | 82.7 ± 3.1 / 80.3 ± 4.2 | **77.5 ± 3.6 / 73.5 ± 3.5** |
+| SpontaneousDialogue | Original | **81.8 ± 4.8 / 80.7 ± 3.8** | 73.7 ± 4.0 / 75.9 ± 3.5 |
+| SpontaneousDialogue | Augmented | 83.3 ± 3.3 / 83.3 ± 3.3 | **75.7 ± 3.3 / 76.9 ± 2.6** |
+
+- **On converted speech, the original model drops 16 points (ReadText) and 8 (dialogue) per recording.** It flags many healthy controls as PD: specificity falls from 90–96% to 59–69%.
+- **Augmentation recovers 9 points on ReadText and 2 on dialogue** on converted speech, with no cost on original speech (within one SD).
+- **The same four PD speakers (ID16, ID17, ID30, ID34) are missed on converted speech in every seed,** which is why some kNN-VC SDs are 0.
+
+**Mean confusion matrices per seed** (per recording; rows are true HC / true PD, columns are predicted HC / predicted PD):
+
+| Task | Model | Tested on original | Tested on kNN-VC |
+|---|---|---|---|
+| ReadText | Original | [20.1 0.9] [4.7 11.3] | [12.3 8.7] [3.0 13.0] |
+| ReadText | Augmented | [20.1 0.9] [5.1 10.9] | [16.8 4.2] [4.0 12.0] |
+| SpontaneousDialogue | Original | [18.9 2.1] [4.1 10.9] | [14.5 6.5] [2.9 12.1] |
+| SpontaneousDialogue | Augmented | [19.1 1.9] [3.8 11.2] | [17.4 3.6] [4.8 10.2] |
+
+Full metrics: [`results_cv/results.md`](results_cv/results.md) and [`results_augmented_cv/results.md`](results_augmented_cv/results.md).
+
 ## Data
 
 - **Segments:** MDVR-KCL recordings (37 English speakers) with the examiner removed from the dialogues, cut into segments of up to 15 s. There are 462 segments: 267 ReadText and 195 SpontaneousDialogue. They are shared separately as `data.tar.gz`.
@@ -48,6 +82,7 @@ Full metrics (sensitivity, specificity, AUC, EER): [`results/results.md`](result
 **Classifier and evaluation** ([`train_eval.py`](scripts/train_eval.py))
 - **Classifier:** each segment is averaged over time, standardised, and classified with L2 logistic regression (C = 0.01). Loss weights give every speaker and both classes equal weight.
 - **Predictions:** a recording's P(PD) is the mean over its segments, thresholded at 0.5. Metrics are reported per recording and per segment.
+- **`--cv`** replaces the fixed split with 5-fold speaker cross-validation (`StratifiedGroupKFold`), repeated with 10 seeds. Metrics are pooled per seed and reported as mean ± SD.
 - **`--test`** scores the model on the val speakers in several test sets (original and kNN-VC).
 - **`--augment`** adds the training speakers' kNN-VC segments to the training set. Val speakers are never added, in either voice.
 
@@ -70,6 +105,8 @@ python scripts/extract_features.py --data_dir anon/knnvc --out_dir features_knnv
 T="original=features knnvc=features_knnvc"
 python scripts/train_eval.py --feat_dir features --out_dir results --test $T
 python scripts/train_eval.py --feat_dir features --augment features_knnvc --out_dir results_augmented --test $T
+python scripts/train_eval.py --cv --feat_dir features --out_dir results_cv --test $T
+python scripts/train_eval.py --cv --feat_dir features --augment features_knnvc --out_dir results_augmented_cv --test $T
 ```
 
 The pipeline takes a few minutes on one GPU; training takes seconds. Audio, features and target corpora are not tracked.
