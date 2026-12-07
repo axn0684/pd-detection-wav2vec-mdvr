@@ -4,90 +4,67 @@ PD vs healthy-control (HC) detection on the [MDVR-KCL](https://zenodo.org/record
 
 ## Results
 
-Per-recording metrics (%), mean ± SD over 10 seeds of speaker-level 5-fold cross-validation (37 speakers: 21 HC, 16 PD).
+Fixed speaker-level split: the model is trained on 25 speakers and tested on 12 val speakers (7 HC, 5 PD). One recording changes recording-level macro-F1 by about 8 points, so small differences are noise.
 
-**Baseline (original speech)**
-
-| Task | Macro-F1 | PD F1 | Sensitivity | Specificity | AUC | EER |
-|---|---|---|---|---|---|---|
-| ReadText | 83.6 ± 3.1 | 79.5 ± 4.1 | 69.4 ± 5.5 | 96.2 ± 3.0 | 89.8 ± 4.7 | 17.6 ± 3.4 |
-| SpontaneousDialogue | 80.2 ± 3.6 | 76.0 ± 4.3 | 72.0 ± 5.3 | 87.6 ± 4.0 | 83.3 ± 3.3 | 21.9 ± 4.6 |
-
-**Anonymised speech (macro-F1)**
+**Macro-F1 (%), per recording / per segment**
 
 | Task | Model | Tested on original | Tested on kNN-VC |
 |---|---|---|---|
-| ReadText | Original: trained on original | **83.6 ± 3.1** | 66.6 ± 4.3 |
-| ReadText | Augmented: trained on original + kNN-VC | 82.8 ± 3.4 | **76.6 ± 4.5** |
-| SpontaneousDialogue | Original: trained on original | **80.2 ± 3.6** | 52.2 ± 5.9 |
-| SpontaneousDialogue | Augmented: trained on original + kNN-VC | 75.1 ± 3.9 | **75.9 ± 5.7** |
+| ReadText | Original: trained on original | **91.6 / 89.8** | 74.8 / 74.1 |
+| ReadText | Augmented: trained on original + kNN-VC | 91.6 / 92.3 | **74.8 / 75.1** |
+| SpontaneousDialogue | Original: trained on original | **83.3 / 83.5** | 65.7 / 73.0 |
+| SpontaneousDialogue | Augmented: trained on original + kNN-VC | 83.3 / 90.4 | **83.3 / 87.7** |
 
-- **The original model fails on converted speech.**
-  - Macro-F1 drops by 17 points (ReadText) and 28 points (dialogue).
-  - AUC stays at 83 and 77, so the scores still rank PD above HC. They are just shifted towards PD, and most HC recordings get flagged.
-- **VC augmentation fixes most of this.** On converted speech, it gains 10 points (ReadText) and 24 points (dialogue). The cost on original speech is −0.8 for ReadText and −5.1 for dialogue.
-- **The gain is mostly calibration.** The augmented model's AUC on converted speech (78–80) is about the same as the original model's. It moves the scores back to a usable threshold rather than recovering lost PD information.
-- **Examiner removal doesn't change the baseline.** Dialogue macro-F1 was 78.9 before removal, within one SD of 80.2.
+- **On original speech,** every val PD speaker is detected. The only errors are healthy controls flagged as PD: 1 of 7 for ReadText and 2 of 7 for dialogue.
+- **The original model fails on converted speech mostly through a score shift.** AUC stays high (89 for ReadText, 94 for dialogue), but more controls cross the threshold: 3 of 7 for ReadText and 4 of 7 for dialogue.
+- **VC augmentation recovers dialogue fully** (83.3 on converted speech, the same as on original). ReadText doesn't change at recording level, and the augmented model also scores better per segment on original speech.
 
-**Mean confusion matrices per seed** (0.5 threshold; e.g. HC→PD = healthy controls predicted as PD):
+**Confusion matrices** (counts on the val split; rows are true HC / true PD, columns are predicted HC / predicted PD):
 
-| Task | Model | Test set | HC→HC | HC→PD | PD→HC | PD→PD |
-|---|---|---|---|---|---|---|
-| ReadText | Original | original | 20.2 | 0.8 | 4.9 | 11.1 |
-| ReadText | Original | kNN-VC | 11.5 | 9.5 | 2.8 | 13.2 |
-| ReadText | Augmented | original | 19.9 | 1.1 | 4.9 | 11.1 |
-| ReadText | Augmented | kNN-VC | 18.1 | 2.9 | 5.4 | 10.6 |
-| SpontaneousDialogue | Original | original | 18.4 | 2.6 | 4.2 | 10.8 |
-| SpontaneousDialogue | Original | kNN-VC | 6.3 | 14.7 | 1.8 | 13.2 |
-| SpontaneousDialogue | Augmented | original | 16.7 | 4.3 | 4.4 | 10.6 |
-| SpontaneousDialogue | Augmented | kNN-VC | 16.9 | 4.1 | 4.3 | 10.7 |
+| Task | Model | Test set | Per recording | Per segment |
+|---|---|---|---|---|
+| ReadText | Original | original | [6 1] [0 5] | [50 5] [3 27] |
+| ReadText | Original | kNN-VC | [4 3] [0 5] | [33 22] [0 30] |
+| ReadText | Augmented | original | [6 1] [0 5] | [52 3] [3 27] |
+| ReadText | Augmented | kNN-VC | [4 3] [0 5] | [36 19] [2 28] |
+| SpontaneousDialogue | Original | original | [5 2] [0 5] | [32 7] [5 29] |
+| SpontaneousDialogue | Original | kNN-VC | [3 4] [0 5] | [20 19] [0 34] |
+| SpontaneousDialogue | Augmented | original | [5 2] [0 5] | [33 6] [1 33] |
+| SpontaneousDialogue | Augmented | kNN-VC | [5 2] [0 5] | [33 6] [3 31] |
 
-Full metrics: [`results/results.md`](results/results.md) (original model) and [`results_augmented/results.md`](results_augmented/results.md) (augmented model).
+Full metrics (sensitivity, specificity, AUC, EER): [`results/results.md`](results/results.md) (original model) and [`results_augmented/results.md`](results_augmented/results.md) (augmented model).
 
 ## Data
 
-- **MDVR-KCL:** 37 English speakers recorded on a smartphone at King's College Hospital, London (2017). Each task is a separate experiment:
-  - **ReadText:** "The North Wind and the Sun" (21 HC, 16 PD).
-  - **SpontaneousDialogue:** free conversation with the examiner (21 HC, 15 PD; ID18 has no recording).
+- **Segments:** MDVR-KCL recordings (37 English speakers) with the examiner removed from the dialogues, cut into segments of up to 15 s. There are 462 segments: 267 ReadText and 195 SpontaneousDialogue. They are shared separately as `data.tar.gz`.
+- **Split:** `data/metadata.csv` (`audio_path, speech_type, label, speaker_id, split`) holds a speaker-level 70/30 split stratified by label. The val split is the test set, and nothing is tuned on it.
 - **Gender labels** for target selection are in [`metadata/speaker_gender.csv`](metadata/speaker_gender.csv), since MDVR-KCL ships none.
 - **kNN-VC targets:** [LibriSpeech](https://www.openslr.org/12/) test-clean, 20 female and 20 male speakers with about 8 min each.
 
 ## Method
 
-**1. Examiner removal** ([`diarize_dialogue.py`](scripts/diarize_dialogue.py)), dialogue only. The examiner is the same person in every recording, which is how they are found.
-1. Silero VAD finds speech, and SpeechBrain ECAPA-TDNN embeds it in 1.5 s windows.
-2. The windows of each recording are clustered into two speakers. The cluster that recurs across recordings is averaged into an examiner voice profile.
-3. Windows with cosine similarity above 0.25 to that profile are labelled examiner.
-4. Each examiner turn is replaced by 1 s of silence.
+**Features** ([`extract_features.py`](scripts/extract_features.py)): resample each segment to 16 kHz, normalise loudness to −23 LUFS, and keep frozen XLS-R 300M layer 7.
 
-This removes 24 s per recording on average (recordings go from 143 s to 118 s). The result was checked by listening. Segment logs are in [`results/diarization_*.csv`](results/).
+**Classifier and evaluation** ([`train_eval.py`](scripts/train_eval.py))
+- **Classifier:** each segment is averaged over time, standardised, and classified with L2 logistic regression (C = 0.01). Loss weights give every speaker and both classes equal weight.
+- **Predictions:** a recording's P(PD) is the mean over its segments, thresholded at 0.5. Metrics are reported per recording and per segment.
+- **`--test`** scores the model on the val speakers in several test sets (original and kNN-VC).
+- **`--augment`** adds the training speakers' kNN-VC segments to the training set. Val speakers are never added, in either voice.
 
-**2. Features** ([`extract_features.py`](scripts/extract_features.py)): resample to 16 kHz, normalise loudness to −23 LUFS, cut into 30 s chunks with a 10 s hop, and keep frozen XLS-R 300M layer 7. This gives 426 ReadText and 333 dialogue chunks.
-
-**3. Classifier and evaluation** ([`train_eval.py`](scripts/train_eval.py))
-- **Classifier:** each chunk is averaged over time, standardised and classified with L2 logistic regression (C = 0.01). Loss weights give every speaker and both classes equal weight.
-- **Prediction:** a recording's P(PD) is the mean over its chunks, thresholded at 0.5.
-- **Folds:** split by speaker (`StratifiedGroupKFold`, 5 folds), repeated with 10 seeds that reshuffle the folds. Metrics are pooled per seed and reported as mean ± SD.
-- **`--test`** scores each model on the same held-out chunks in several test sets.
-- **`--augment`** adds the training speakers' kNN-VC chunks to every training fold. Held-out speakers are never added, in either voice.
-
-**4. kNN-VC anonymisation** ([`anonymize.py`](scripts/anonymize.py))
+**kNN-VC anonymisation** ([`anonymize.py`](scripts/anonymize.py))
 - **Conversion:** each WavLM-Large layer-6 frame is replaced by the mean of its 4 nearest frames in the target speaker's audio, then vocoded with the prematched HiFi-GAN ([Baas et al.](https://github.com/bshall/knn-vc)).
-- **Long recordings:** each recording is converted whole. WavLM runs on 30 s pieces with 2 s of overlap to fit in GPU memory.
-- **Target selection:** for each recording, a random LibriSpeech test-clean speaker of the same gender (seed 0), as in Franzreb et al. Test-clean speakers are unseen by the vocoder. Age, accent and pitch are not matched.
-- **Targets used:** 19 of 20 female and 17 of 20 male targets, each for 1–6 recordings.
-- **Mapping:** which participant got which target is in [`metadata/knnvc_targets.csv`](metadata/knnvc_targets.csv), one row per recording.
+- **Target selection:** each recording gets one random LibriSpeech test-clean speaker of the same gender (seed 0), shared by all its segments. Test-clean speakers are unseen by the vocoder.
+- **Mapping:** which participant got which target is in [`metadata/knnvc_targets.csv`](metadata/knnvc_targets.csv).
 
 ## Reproduce
 
 ```bash
 pip install -r requirements.txt            # Python 3.14, torch/torchaudio 2.10
-bash scripts/download_data.sh              # MDVR-KCL -> mdvr-kcl-dataset/ (606 MB)
+tar -xzvf data.tar.gz                      # -> data/ (segments + metadata.csv)
 mkdir -p targets/librispeech && curl -fL https://www.openslr.org/resources/12/test-clean.tar.gz | tar -xz -C targets/librispeech
 
-python scripts/diarize_dialogue.py --data_dir mdvr-kcl-dataset/26-29_09_2017_KCL --out_dir mdvr-kcl-dataset/processed
-python scripts/anonymize.py --data_dir mdvr-kcl-dataset/processed --target_dir targets/librispeech/LibriSpeech --out_dir anon/knnvc
-python scripts/extract_features.py --data_dir mdvr-kcl-dataset/processed --out_dir features
+python scripts/anonymize.py --data_dir data --target_dir targets/librispeech/LibriSpeech --out_dir anon/knnvc
+python scripts/extract_features.py --data_dir data --out_dir features
 python scripts/extract_features.py --data_dir anon/knnvc --out_dir features_knnvc
 
 T="original=features knnvc=features_knnvc"
@@ -95,7 +72,7 @@ python scripts/train_eval.py --feat_dir features --out_dir results --test $T
 python scripts/train_eval.py --feat_dir features --augment features_knnvc --out_dir results_augmented --test $T
 ```
 
-The whole pipeline takes about 10 minutes on one GPU; training takes seconds. Each results folder holds `results.md`, `summary.json` and per-recording and per-chunk predictions. Audio, features and target corpora are not tracked.
+The pipeline takes a few minutes on one GPU; training takes seconds. Audio, features and target corpora are not tracked.
 
 ## Citation
 

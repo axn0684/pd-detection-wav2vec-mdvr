@@ -1,18 +1,17 @@
-"""Extract frozen XLS-R (wav2vec 2.0, 300M) layer-7 features from MDVR-KCL.
+"""Extract frozen XLS-R (wav2vec 2.0, 300M) layer-7 features from MDVR-KCL segments.
 
-Pipeline (following Gimeno-Gomez et al., arXiv 2412.02006, Sec. IV-A / V-D):
-  1. load wav -> mono float
-  2. resample to 16 kHz
-  3. EBU R128 loudness normalisation to -23 LUFS (pyloudnorm, ITU-R BS.1770)
-  4. cut into 30 s windows with a 10 s hop (tail shorter than a full window is dropped)
-  5. run frozen XLS-R 300M, keep the output of transformer layer 7 (1024-dim, 20 ms frames)
-  6. save one float16 .npy per chunk + a metadata CSV
+Input: a data folder with metadata.csv (audio_path, speech_type, label, speaker_id, split) and the
+segment wavs under <data_dir>/processed/<audio_path>. Segments are the diarized recordings cut into
+pieces of up to 15 s; each segment is one sample, with no further chunking.
 
-The input is any folder with the dataset layout <task>/<HC|PD>/*.wav: the processed dataset
-(examiner removed, from diarize_dialogue.py) or an anonymised copy (from anonymize.py).
+Pipeline (following Gimeno-Gomez et al., arXiv 2412.02006):
+  1. load wav -> mono float, resample to 16 kHz
+  2. EBU R128 loudness normalisation to -23 LUFS (pyloudnorm)
+  3. run frozen XLS-R 300M, keep transformer layer 7 (1024-dim, 20 ms frames)
+  4. save one float16 .npy per segment + a metadata CSV
 
 Usage:
-  python extract_features.py --data_dir mdvr-kcl-dataset/processed --out_dir features [--device cuda:0]
+  python extract_features.py --data_dir data --out_dir features
   python extract_features.py --data_dir anon/knnvc --out_dir features_knnvc
 """
 import argparse
@@ -29,25 +28,26 @@ import torchaudio
 SR = 16_000
 TARGET_LUFS = -23.0  # EBU R128 programme loudness target
 LAYER = 7
-WIN_S, HOP_S = 30, 10
-TASKS = ["ReadText", "SpontaneousDialogue"]
-# e.g. ID02_pd_2_0_0.wav ; one file is misnamed ID22hc_0_0_0.wav (missing underscore)
-NAME_RE = re.compile(r"^ID(\d+)_?(hc|pd)_(\d+)_(\d+)_(\d+)$")
+TASKS = {"read": "ReadText", "spontaneous": "SpontaneousDialogue"}
+SEGMENT_RE = re.compile(r"^(ID\d+)_?(hc|pd)_.*_chunk(\d+)$")  # e.g. ID00_hc_0_0_0_chunk3
 
 
-def load_audio(path: Path) -> np.ndarray:
+def load_audio(path: Path) -> tuple[np.ndarray, float]:
     wav, sr = sf.read(str(path), dtype="float32", always_2d=True)
-    wav = wav.mean(axis=1)  # mono
-    wav = torchaudio.functional.resample(torch.from_numpy(wav), sr, SR).numpy()
-    meter = pyln.Meter(SR)
-    loudness = meter.integrated_loudness(wav)
+    wav = torchaudio.functional.resample(torch.from_numpy(wav.mean(axis=1)), sr, SR).numpy()
+    loudness = pyln.Meter(SR).integrated_loudness(wav)
     wav = pyln.normalize.loudness(wav, loudness, TARGET_LUFS)
     return wav.astype(np.float32), loudness
 
 
-def chunk_starts(n_samples: int) -> list[int]:
-    win, hop = WIN_S * SR, HOP_S * SR
-    return list(range(0, n_samples - win + 1, hop))
+def read_metadata(data_dir: Path) -> pd.DataFrame:
+    """metadata.csv with task, speaker, numeric label and segment index added."""
+    meta = pd.read_csv(data_dir / "metadata.csv")
+    meta["task"] = meta.speech_type.map(TASKS)
+    meta["speaker"] = meta.speaker_id
+    meta["label"] = (meta.label == "pd").astype(int)
+    meta["chunk"] = [int(SEGMENT_RE.match(Path(p).stem).group(3)) for p in meta.audio_path]
+    return meta
 
 
 def main():
@@ -55,56 +55,27 @@ def main():
     ap.add_argument("--data_dir", required=True, type=Path)
     ap.add_argument("--out_dir", required=True, type=Path)
     ap.add_argument("--device", default="cuda:0")
-    ap.add_argument("--tasks", nargs="+", default=TASKS, choices=TASKS)
-    ap.add_argument("--batch", type=int, default=4)
     args = ap.parse_args()
 
-    bundle = torchaudio.pipelines.WAV2VEC2_XLSR_300M
-    assert bundle.sample_rate == SR
-    model = bundle.get_model().to(args.device).eval()
-
+    model = torchaudio.pipelines.WAV2VEC2_XLSR_300M.get_model().to(args.device).eval()
+    meta = read_metadata(args.data_dir)
     rows = []
-    for task in args.tasks:
-        for group in ["HC", "PD"]:
-            for wav_path in sorted((args.data_dir / task / group).glob("*.wav")):
-                m = NAME_RE.match(wav_path.stem)
-                if m is None:
-                    raise ValueError(f"unexpected filename {wav_path.name}")
-                sid, hs, hy, u2, u3 = m.groups()
-                assert hs.upper() == group, wav_path
-
-                wav, lufs_in = load_audio(wav_path)
-                starts = chunk_starts(len(wav))
-                out_dir = args.out_dir / task
-                out_dir.mkdir(parents=True, exist_ok=True)
-
-                chunks = np.stack([wav[s : s + WIN_S * SR] for s in starts])
-                feats = []
-                with torch.inference_mode():
-                    for i in range(0, len(chunks), args.batch):
-                        x = torch.from_numpy(chunks[i : i + args.batch]).to(args.device)
-                        layers, _ = model.extract_features(x, num_layers=LAYER)
-                        feats.append(layers[LAYER - 1].half().cpu().numpy())
-                feats = np.concatenate(feats)  # (n_chunks, T, 1024)
-
-                for ci, (s, f) in enumerate(zip(starts, feats)):
-                    fp = out_dir / f"ID{sid}_c{ci:02d}.npy"
-                    np.save(fp, f)
-                    rows.append(dict(
-                        task=task, speaker=f"ID{sid}", label=int(hs == "pd"),
-                        hy=int(hy), updrs_ii5=int(u2), updrs_iii18=int(u3),
-                        source_file=wav_path.name, chunk=ci, start_s=s / SR,
-                        n_frames=f.shape[0], path=str(fp.relative_to(args.out_dir)),
-                        input_lufs=round(lufs_in, 2), duration_s=round(len(wav) / SR, 2),
-                    ))
-                print(f"{task}/{group}/{wav_path.name}: {len(wav)/SR:6.1f}s "
-                      f"in={lufs_in:6.1f} LUFS -> {len(starts)} chunks, feat {feats.shape[1:]}",
-                      flush=True)
-
-    meta = pd.DataFrame(rows)
-    meta.to_csv(args.out_dir / "metadata.csv", index=False)
-    print(meta.groupby(["task", "label"]).agg(recordings=("speaker", "nunique"),
-                                              chunks=("chunk", "size")))
+    for r in meta.itertuples():
+        wav, lufs_in = load_audio(args.data_dir / "processed" / r.audio_path)
+        with torch.inference_mode():
+            layers, _ = model.extract_features(torch.from_numpy(wav)[None].to(args.device), num_layers=LAYER)
+        feat = layers[LAYER - 1][0].half().cpu().numpy()  # (T, 1024)
+        out = args.out_dir / Path(r.audio_path).with_suffix(".npy")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        np.save(out, feat)
+        rows.append(dict(task=r.task, speaker=r.speaker, label=r.label, chunk=r.chunk, split=r.split,
+                         audio_path=r.audio_path, duration_s=round(len(wav) / SR, 2),
+                         input_lufs=round(lufs_in, 2), n_frames=feat.shape[0],
+                         path=str(out.relative_to(args.out_dir))))
+    out_meta = pd.DataFrame(rows)
+    out_meta.to_csv(args.out_dir / "metadata.csv", index=False)
+    print(out_meta.groupby(["task", "split", "label"]).agg(speakers=("speaker", "nunique"),
+                                                          segments=("path", "size")))
 
 
 if __name__ == "__main__":

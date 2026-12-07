@@ -1,5 +1,6 @@
 # data and generated artefacts
 mdvr-kcl-dataset/
+data/
 features/
 results_old/
 *.npy

@@ -1,8 +1,19 @@
-Trained on `features`. Logistic regression; per-recording metrics (%), mean ± SD over 10 seeds of speaker-level 5-fold CV.
+Trained on `features` (train split); tested on the val split. Logistic regression, metrics in %.
+
+Per recording:
 
 | Task | Test set | Macro-F1 | PD F1 | Sensitivity | Specificity | AUC | EER |
 |---|---|---|---|---|---|---|---|
-| ReadText | knnvc | 66.6 ± 4.3 | 68.3 ± 3.5 | 82.5 ± 4.0 | 54.8 ± 6.4 | 82.6 ± 2.7 | 23.2 ± 2.9 |
-| ReadText | original | 83.6 ± 3.1 | 79.5 ± 4.1 | 69.4 ± 5.5 | 96.2 ± 3.0 | 89.8 ± 4.7 | 17.6 ± 3.4 |
-| SpontaneousDialogue | knnvc | 52.2 ± 5.9 | 61.6 ± 3.3 | 88.0 ± 4.2 | 30.0 ± 8.1 | 77.2 ± 3.6 | 27.1 ± 5.7 |
-| SpontaneousDialogue | original | 80.2 ± 3.6 | 76.0 ± 4.3 | 72.0 ± 5.3 | 87.6 ± 4.0 | 83.3 ± 3.3 | 21.9 ± 4.6 |
+| ReadText | original | 91.6 | 90.9 | 100.0 | 85.7 | 97.1 | 14.3 |
+| ReadText | knnvc | 74.8 | 76.9 | 100.0 | 57.1 | 88.6 | 28.6 |
+| SpontaneousDialogue | original | 83.3 | 83.3 | 100.0 | 71.4 | 88.6 | 28.6 |
+| SpontaneousDialogue | knnvc | 65.7 | 71.4 | 100.0 | 42.9 | 94.3 | 14.3 |
+
+Per segment:
+
+| Task | Test set | Macro-F1 | PD F1 | Sensitivity | Specificity | AUC | EER |
+|---|---|---|---|---|---|---|---|
+| ReadText | original | 89.8 | 87.1 | 90.0 | 90.9 | 96.6 | 10.0 |
+| ReadText | knnvc | 74.1 | 73.2 | 100.0 | 60.0 | 85.3 | 27.3 |
+| SpontaneousDialogue | original | 83.5 | 82.9 | 85.3 | 82.1 | 91.8 | 17.6 |
+| SpontaneousDialogue | knnvc | 73.0 | 78.2 | 100.0 | 51.3 | 96.0 | 10.3 |
