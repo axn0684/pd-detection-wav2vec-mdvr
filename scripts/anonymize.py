@@ -1,22 +1,15 @@
 """Anonymise MDVR-KCL segments with kNN-VC (Baas et al., 2023), following Franzreb et al. (arXiv 2603.07544).
 
-WavLM-Large layer-6 features of the source are replaced, frame by frame, by the mean of their k=4
-nearest neighbours (cosine) in the target speaker's matching set, then vocoded with the prematched
-HiFi-GAN. The converted speech is used as training augmentation and as a test set (train_eval.py).
+Each WavLM-Large layer-6 frame is replaced by the mean of its k=4 nearest frames (cosine) in the
+target speaker's audio, then vocoded with the prematched HiFi-GAN.
 
-Targets: LibriSpeech test-clean, 20 female and 20 male speakers with ~8 min each, unseen by the
-prematched vocoder (trained on train-clean-100). Each recording (participant x task) gets one random
-target of the participant's gender, shared by all of its segments. Each target's matching set is
-all of its test-clean audio, cached once. Participant gender comes from metadata/speaker_gender.csv.
+Targets: LibriSpeech test-clean (20 female, 20 male, ~8 min each; unseen by the vocoder). Each
+recording (participant x task) gets one random target of the participant's gender
+(metadata/speaker_gender.csv), shared by all its segments.
 
-Input is the segment data folder (metadata.csv + processed/<audio_path>). Segments are preprocessed
-like the PD features (16 kHz, EBU R128 -23 LUFS) before conversion. The output folder has the same
-layout, so extract_features.py reads it directly:
-  <out_dir>/metadata.csv                  copy of the input metadata
-  <out_dir>/processed/<audio_path>        16 kHz, 16-bit
-  <out_dir>/conversion_log.csv            one row per recording: participant, group, gender, task,
-                                          split, LibriSpeech target speaker/gender, segments
-The log of the reported run is tracked as metadata/knnvc_targets.csv.
+The output folder mirrors the input (metadata.csv + processed/<audio_path>, 16 kHz), so
+extract_features.py reads it directly. conversion_log.csv records the target of each recording;
+the reported run is tracked as metadata/knnvc_targets.csv.
 
 Usage:
   python anonymize.py --data_dir data --target_dir targets/librispeech/LibriSpeech --out_dir anon/knnvc
@@ -32,7 +25,7 @@ import pyloudnorm as pyln
 import soundfile as sf
 import torch
 
-from extract_features import SR, load_audio, read_metadata
+from extract_features import SR, TARGET_LUFS, load_audio, read_metadata
 
 TOPK = 4
 
@@ -107,8 +100,8 @@ def main():
             with torch.inference_mode():
                 out = knnvc.match(knnvc.get_features(torch.from_numpy(wav)), loaded[tgt], topk=TOPK)
             out = out.numpy().astype(np.float32)
-            # same loudness target as the PD pipeline; leave headroom so the 16-bit file does not clip
-            out = pyln.normalize.loudness(out, pyln.Meter(SR).integrated_loudness(out), -23.0)
+            # same loudness as the PD features; leave headroom so the 16-bit file does not clip
+            out = pyln.normalize.loudness(out, pyln.Meter(SR).integrated_loudness(out), TARGET_LUFS)
             out = out / max(1.0, np.abs(out).max() / 0.99)
             dst = args.out_dir / "processed" / path
             dst.parent.mkdir(parents=True, exist_ok=True)

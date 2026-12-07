@@ -1,13 +1,13 @@
 # data and generated artefacts
-mdvr-kcl-dataset/
 data/
+anon/
+targets/
 features/
-results_old/
+features_*/
 *.npy
-*.zip
 *.log
 
-# third-party paper (not ours to redistribute)
+# third-party papers
 *.pdf
 
 # environments / caches
@@ -15,6 +15,3 @@ env/
 .venv/
 __pycache__/
 *.pyc
-targets/
-anon/
-features_*/
