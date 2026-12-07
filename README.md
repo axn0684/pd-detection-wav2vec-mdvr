@@ -19,15 +19,6 @@ Macro-F1 (%) per recording. "Fixed split" trains on 25 speakers and tests on 12 
 - **Augmentation recovers part of the loss at no cost on original speech.** In cross-validation, it gains 9 points on ReadText and 2 on dialogue. The fixed split, with only 12 test speakers, is too small to separate the models reliably.
 - **Remaining errors on converted speech are mostly four PD speakers** (ID16, ID17, ID30, ID34).
 
-Accuracy (%) per recording:
-
-| Task | Model | Fixed split: original | Fixed split: kNN-VC | 5-fold CV: original | 5-fold CV: kNN-VC |
-|---|---|---|---|---|---|
-| ReadText | Original | 91.7 | 75.0 | 84.9 ± 3.4 | 68.4 ± 4.0 |
-| ReadText | Augmented | 91.7 | 75.0 | 83.8 ± 2.8 | **77.8 ± 3.8** |
-| SpontaneousDialogue | Original | 83.3 | 66.7 | 82.8 ± 4.3 | 73.9 ± 4.0 |
-| SpontaneousDialogue | Augmented | 83.3 | **83.3** | 84.2 ± 2.9 | 76.7 ± 3.3 |
-
 All metrics, per recording and per segment, are in `results*/results.md`; `summary.json` also has the confusion matrices.
 
 ## Data and method
