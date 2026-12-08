@@ -21,10 +21,9 @@ Test sets and augmentation
     appears once in their own voice and once in a target voice. Test speakers are never added.
 
 Usage:
-  T="original=features knnvc=features_knnvc"
-  python train_eval.py --feat_dir features --out_dir results --test $T
-  python train_eval.py --feat_dir features --augment features_knnvc --out_dir results_augmented --test $T
-  python train_eval.py --cv --feat_dir features --out_dir results_cv --test $T
+  T="original=features knnvc=features_knnvc uuvc=features_uuvc"
+  python train_eval.py --feat_dir features --out_dir results/fixed_original --test $T
+  python train_eval.py --cv --feat_dir features --augment features_knnvc --out_dir results/cv_aug_knnvc --test $T
 """
 import argparse
 import json
