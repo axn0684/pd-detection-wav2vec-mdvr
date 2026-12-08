@@ -1,39 +1,13 @@
 # Parkinson's disease detection from original and anonymised speech (MDVR-KCL)
 
-PD vs healthy-control (HC) detection on [MDVR-KCL](https://zenodo.org/records/2867216) phone recordings, before and after speaker anonymisation by voice conversion (VC), following [Franzreb et al.](https://arxiv.org/abs/2603.07544). The detector is logistic regression on frozen XLS-R layer-7 features ([Gimeno-Gómez et al.](https://arxiv.org/abs/2412.02006)). Each model is tested on original speech and on five VC systems: kNN-VC (run here) and CosyVoice, R-VC, UUVC and Vevo2 (converted by a team member). Six models are compared:
+PD vs healthy-control (HC) detection on [MDVR-KCL](https://zenodo.org/records/2867216) phone recordings, before and after speaker anonymisation by voice conversion (VC), following [Franzreb et al.](https://arxiv.org/abs/2603.07544). The detector is logistic regression on frozen XLS-R layer-7 features ([Gimeno-Gómez et al.](https://arxiv.org/abs/2412.02006)). Each model is trained on ReadText and dialogue segments together and tested on original speech and on five VC systems: kNN-VC (run here) and CosyVoice, R-VC, UUVC and Vevo2 (converted by a team member). Models compared:
 - **Original:** trained on original speech.
-- **+ VC:** trained on original speech plus one VC system's copies of the training speakers (VC as data augmentation).
+- **VC only:** trained on one VC system's copies of the training speakers, without original speech.
+- **Original + CosyVoice:** original speech plus CosyVoice copies (VC as data augmentation); CosyVoice only has the best average.
 
 ## Results
 
-### Per task
-
-Macro-F1 (%) per recording, 5-fold speaker cross-validation over all 37 speakers, mean ± SD over 10 seeds. Rows are the training set, columns the test speech; **bold** marks a model tested on the VC system it was trained with.
-
-| Task | Trained on | Original | kNN-VC | CosyVoice | R-VC | UUVC | Vevo2 |
-|---|---|---|---|---|---|---|---|
-| ReadText | Original | 83.9 ± 3.7 | 60.2 ± 3.7 | 68.3 ± 4.2 | 41.3 ± 6.2 | 53.3 ± 5.7 | 46.3 ± 3.4 |
-|  | + kNN-VC | 76.0 ± 5.9 | **83.4 ± 6.1** | 76.9 ± 4.0 | 60.2 ± 5.8 | 42.8 ± 5.1 | 71.5 ± 4.1 |
-|  | + CosyVoice | 80.9 ± 4.8 | 81.6 ± 4.1 | **87.1 ± 4.0** | 58.3 ± 5.8 | 46.2 ± 5.4 | 65.6 ± 3.9 |
-|  | + R-VC | 81.3 ± 5.4 | 75.1 ± 3.5 | 76.5 ± 4.4 | **73.8 ± 5.2** | 41.4 ± 5.0 | 71.6 ± 1.9 |
-|  | + UUVC | 78.1 ± 3.1 | 78.6 ± 6.1 | 76.3 ± 4.3 | 51.3 ± 3.4 | **68.1 ± 4.0** | 57.9 ± 3.6 |
-|  | + Vevo2 | 82.4 ± 4.0 | 71.3 ± 4.8 | 69.8 ± 6.7 | 57.3 ± 5.6 | 42.9 ± 5.8 | **77.4 ± 5.1** |
-| SpontaneousDialogue | Original | 81.8 ± 4.8 | 59.5 ± 4.5 | 65.7 ± 3.3 | 43.1 ± 4.2 | 56.8 ± 4.4 | 61.2 ± 5.4 |
-|  | + kNN-VC | 78.2 ± 4.7 | **76.2 ± 4.4** | 72.2 ± 4.0 | 55.1 ± 4.3 | 48.7 ± 5.7 | 57.2 ± 4.6 |
-|  | + CosyVoice | 80.6 ± 3.9 | 70.6 ± 2.4 | **70.5 ± 3.0** | 48.5 ± 5.4 | 57.5 ± 5.7 | 61.3 ± 3.6 |
-|  | + R-VC | 79.4 ± 3.3 | 69.2 ± 7.3 | 65.1 ± 4.8 | **67.5 ± 5.9** | 39.9 ± 3.9 | 62.5 ± 6.5 |
-|  | + UUVC | 77.9 ± 4.4 | 66.5 ± 2.6 | 67.1 ± 6.6 | 45.8 ± 3.6 | **68.6 ± 6.5** | 70.1 ± 4.6 |
-|  | + Vevo2 | 78.3 ± 4.4 | 71.7 ± 6.5 | 68.7 ± 5.4 | 56.7 ± 6.3 | 62.9 ± 4.3 | **61.8 ± 3.0** |
-
-- **The original model loses 16–43 points on converted speech**, most on R-VC (near chance, AUC 50–56%). Converted speech is mostly scored as PD: specificity falls from 90–96% to 13–60%.
-- **Training on a VC system recovers much of the loss on that system** (to 62–87%; the exception is Vevo2 on dialogue, which stays at 62), but costs 1–8 points on original speech.
-- **The gain mostly transfers to other VC systems, except UUVC.** On kNN-VC, CosyVoice, R-VC and ReadText Vevo2 speech, models trained on a different VC system almost always beat the original model. On ReadText UUVC, every model trained on another system scores below it (41–46 vs 53).
-
-The fixed split (25 training / 12 test speakers, 7 HC and 5 PD) is in [`results/fixed_*`](results) and `results/mixed_fixed_*`; with 12 test speakers it is too small to rank the models. All metrics, per recording and per segment, are in `results/*/results.md`, and `summary.json` also has the confusion matrices.
-
-### Both tasks pooled
-
-One model on ReadText and dialogue segments together (`--tasks Mixed`), still scored per recording. Same protocol and metric as above; the last column is the average over the six test sets.
+Macro-F1 (%) per recording, 5-fold speaker cross-validation over all 37 speakers, mean ± SD over 10 seeds. Rows are the training set, columns the test speech; the last column is the average over the six test sets.
 
 | Trained on | Original | kNN-VC | CosyVoice | R-VC | UUVC | Vevo2 | Avg. |
 |---|---|---|---|---|---|---|---|
@@ -45,9 +19,11 @@ One model on ReadText and dialogue segments together (`--tasks Mixed`), still sc
 | Vevo2 only | 65.7 ± 5.1 | 55.2 ± 5.0 | 62.0 ± 5.8 | 53.2 ± 4.0 | 38.1 ± 2.8 | 68.0 ± 4.9 | 57.0 |
 | Original + CosyVoice | **82.6 ± 3.7** | **72.8 ± 3.6** | **80.4 ± 2.0** | 56.9 ± 4.0 | 45.3 ± 6.6 | **73.4 ± 5.2** | **68.6** |
 
-- **Pooling the tasks changes little:** the original model scores 82.6 (82.8 on ReadText, 82.4 on dialogue recordings).
+- **The original model loses 16–38 points on converted speech** (82.6 on original), most on R-VC (45, AUC 54%). Converted speech is mostly scored as PD: specificity falls from 89% to 18–62%.
 - **Training on converted speech only** gives 68–78 on the same VC system but 60–73 on original speech. Models trained on other systems call almost all UUVC speech healthy (sensitivity 0–5%, macro-F1 36–41), although AUC stays at 68–69%.
-- **CosyVoice only has the best average**, so it was used for augmentation. Original + CosyVoice keeps 82.6 on original speech and is best on four of six test sets, but stays weak on UUVC (45).
+- **Original + CosyVoice** keeps 82.6 on original speech and is best on four of six test sets, but stays weak on R-VC (57) and UUVC (45).
+
+The fixed split (25 training / 12 test speakers, 7 HC and 5 PD) is in `results/mixed_fixed_*`; with 12 test speakers it is too small to rank the models. Separate per-task models, each augmented with every VC system, are in `results/{fixed,cv}_*`. All metrics, per recording and per segment, are in `results/*/results.md`, and `summary.json` also has the confusion matrices.
 
 ## Data and method
 
