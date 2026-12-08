@@ -6,6 +6,8 @@ PD vs healthy-control (HC) detection on [MDVR-KCL](https://zenodo.org/records/28
 
 ## Results
 
+### Per task
+
 Macro-F1 (%) per recording, 5-fold speaker cross-validation over all 37 speakers, mean ± SD over 10 seeds. Rows are the training set, columns the test speech; **bold** marks a model tested on the VC system it was trained with.
 
 | Task | Trained on | Original | kNN-VC | CosyVoice | R-VC | UUVC | Vevo2 |
@@ -27,7 +29,25 @@ Macro-F1 (%) per recording, 5-fold speaker cross-validation over all 37 speakers
 - **Training on a VC system recovers much of the loss on that system** (to 62–87%; the exception is Vevo2 on dialogue, which stays at 62), but costs 1–8 points on original speech.
 - **The gain mostly transfers to other VC systems, except UUVC.** On kNN-VC, CosyVoice, R-VC and ReadText Vevo2 speech, models trained on a different VC system almost always beat the original model. On ReadText UUVC, every model trained on another system scores below it (41–46 vs 53).
 
-The fixed split (25 training / 12 test speakers, 7 HC and 5 PD) is in [`results/fixed_*`](results); with 12 test speakers it is too small to rank the models. All metrics, per recording and per segment, are in `results/*/results.md`, and `summary.json` also has the confusion matrices.
+The fixed split (25 training / 12 test speakers, 7 HC and 5 PD) is in [`results/fixed_*`](results) and `results/mixed_fixed_*`; with 12 test speakers it is too small to rank the models. All metrics, per recording and per segment, are in `results/*/results.md`, and `summary.json` also has the confusion matrices.
+
+### Both tasks pooled
+
+One model on ReadText and dialogue segments together (`--tasks Mixed`), still scored per recording. Same protocol and metric as above; the last column is the average over the six test sets.
+
+| Trained on | Original | kNN-VC | CosyVoice | R-VC | UUVC | Vevo2 | Avg. |
+|---|---|---|---|---|---|---|---|
+| Original | 82.6 ± 3.5 | 61.8 ± 2.5 | 66.6 ± 3.7 | 44.8 ± 3.0 | 59.6 ± 2.9 | 57.5 ± 4.2 | 62.1 |
+| kNN-VC only | 73.1 ± 5.7 | 77.0 ± 3.2 | 69.5 ± 4.2 | 60.6 ± 4.9 | 36.8 ± 1.7 | 58.9 ± 5.7 | 62.6 |
+| CosyVoice only | 73.2 ± 3.4 | 71.3 ± 3.0 | 78.1 ± 3.4 | 63.7 ± 4.7 | 36.1 ± 0.4 | 67.2 ± 6.1 | 64.9 |
+| R-VC only | 68.7 ± 6.5 | 66.1 ± 5.5 | 68.3 ± 5.5 | 68.5 ± 5.4 | 40.7 ± 3.1 | 68.7 ± 4.9 | 63.5 |
+| UUVC only | 59.7 ± 3.5 | 67.2 ± 6.1 | 55.7 ± 5.0 | 59.1 ± 6.7 | 68.0 ± 4.2 | 65.1 ± 5.9 | 62.5 |
+| Vevo2 only | 65.7 ± 5.1 | 55.2 ± 5.0 | 62.0 ± 5.8 | 53.2 ± 4.0 | 38.1 ± 2.8 | 68.0 ± 4.9 | 57.0 |
+| Original + CosyVoice | **82.6 ± 3.7** | **72.8 ± 3.6** | **80.4 ± 2.0** | 56.9 ± 4.0 | 45.3 ± 6.6 | **73.4 ± 5.2** | **68.6** |
+
+- **Pooling the tasks changes little:** the original model scores 82.6 (82.8 on ReadText, 82.4 on dialogue recordings).
+- **Training on converted speech only** gives 68–78 on the same VC system but 60–73 on original speech. Models trained on other systems call almost all UUVC speech healthy (sensitivity 0–5%, macro-F1 36–41), although AUC stays at 68–69%.
+- **CosyVoice only has the best average**, so it was used for augmentation. Original + CosyVoice keeps 82.6 on original speech and is best on four of six test sets, but stays weak on UUVC (45).
 
 ## Data and method
 
@@ -36,8 +56,8 @@ The fixed split (25 training / 12 test speakers, 7 HC and 5 PD) is in [`results/
 - **Classifier** ([`train_eval.py`](scripts/train_eval.py)):
   - Each segment is averaged over time, then classified with standardised L2 logistic regression (C = 0.01), with equal weight per speaker and class.
   - A recording's P(PD) is the mean over its segments, thresholded at 0.5.
-  - `--cv` runs 5-fold speaker cross-validation instead of the fixed split.
-  - `--augment` adds the training speakers' converted segments to training; test speakers are never added.
+  - `--cv` runs 5-fold speaker cross-validation instead of the fixed split; `--tasks Mixed` pools both tasks into one model.
+  - `--augment` adds the training speakers' converted segments to training; test speakers are never added. Passing VC features as `--feat_dir` trains on converted speech only.
 - **kNN-VC** ([`anonymize.py`](scripts/anonymize.py)):
   - Each participant has one fixed LibriSpeech target speaker, set in [`metadata/vc_metadata.csv`](metadata/vc_metadata.csv); the 37 targets are all different.
   - The matching set is all of the target speaker's LibriSpeech audio (8–30 min). [`metadata/knnvc_targets.csv`](metadata/knnvc_targets.csv) lists the target and matching-set length of each recording.
@@ -66,7 +86,10 @@ for p in fixed cv; do
   python scripts/train_eval.py $cv --feat_dir features --out_dir results/${p}_original --test $T
   for m in knnvc $VC; do
     python scripts/train_eval.py $cv --feat_dir features --augment features_$m --out_dir results/${p}_aug_$m --test $T
+    python scripts/train_eval.py $cv --tasks Mixed --feat_dir features_$m --out_dir results/mixed_${p}_only_$m --test $T
   done
+  python scripts/train_eval.py $cv --tasks Mixed --feat_dir features --out_dir results/mixed_${p}_original --test $T
+  python scripts/train_eval.py $cv --tasks Mixed --feat_dir features --augment features_cosyvoice_vc --out_dir results/mixed_${p}_aug_cosyvoice_vc --test $T
 done
 ```
 

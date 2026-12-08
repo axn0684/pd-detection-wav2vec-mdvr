@@ -11,7 +11,8 @@ Classifier
   Each segment (up to 15 s) is averaged over time into one 1024-dim vector, standardised on the
   training set, and classified with L2 logistic regression (C=0.01, not tuned). Loss weights give
   every speaker and both classes equal total weight. One prediction per recording = mean of its
-  segments' P(PD), threshold 0.5.
+  segments' P(PD), threshold 0.5. --tasks Mixed pools both tasks into one model; it is still
+  scored per recording (speaker x task).
 
 Test sets and augmentation
   * --test name=feature_dir ...: the trained model scores the test speakers' segments in each test
@@ -19,6 +20,7 @@ Test sets and augmentation
   * --augment feature_dir: VC data augmentation. The training speakers' segments from this feature
     set (e.g. their kNN-VC conversions) are added to the training set, so each training speaker
     appears once in their own voice and once in a target voice. Test speakers are never added.
+  * To train on converted speech only, pass the VC feature set as --feat_dir.
 
 Usage:
   T="original=features knnvc=features_knnvc uuvc=features_uuvc"
@@ -39,9 +41,10 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 TASKS = ["ReadText", "SpontaneousDialogue"]
+MIXED = "Mixed"  # both tasks pooled: one model, scored per recording
 C = 0.01
 N_FOLDS, N_SEEDS = 5, 10
-KEY = ["speaker", "chunk"]
+KEY = ["task", "speaker", "chunk"]
 REPORTED = ["accuracy", "f1_macro", "f1_pd", "sensitivity", "specificity", "auc", "eer"]
 
 
@@ -51,11 +54,10 @@ def segment_means(meta, feat_dir):
     return np.stack([np.load(feat_dir / p).astype(np.float32).mean(0) for p in meta.path]).astype(np.float64)
 
 
-def aligned_means(meta, task, feat_dir):
-    """Segment means of another feature set in the order of `meta` (same speaker and segment)."""
-    other = pd.read_csv(feat_dir / "metadata.csv")
-    other = meta[KEY].merge(other[other.task == task], on=KEY, how="left")
-    assert other.path.notna().all(), f"{feat_dir}: segments missing for {task}"
+def aligned_means(meta, feat_dir):
+    """Segment means of another feature set in the order of `meta` (same task, speaker and segment)."""
+    other = meta[KEY].merge(pd.read_csv(feat_dir / "metadata.csv"), on=KEY, how="left")
+    assert other.path.notna().all(), f"{feat_dir}: segments missing"
     return segment_means(other, feat_dir)
 
 
@@ -119,12 +121,12 @@ def splits(meta, cv):
 
 
 def run_task(task, meta, feat_dir, test_dirs, augment_dir=None, cv=False):
-    meta = meta[meta.task == task].reset_index(drop=True)
+    meta = (meta if task == MIXED else meta[meta.task == task]).reset_index(drop=True)
     print(f"=== {task}: {meta.speaker.nunique()} speakers, {len(meta)} segments", flush=True)
     X = segment_means(meta, feat_dir)
     y = meta.label.to_numpy()
-    X_aug = aligned_means(meta, task, augment_dir) if augment_dir else None
-    tests = {name: aligned_means(meta, task, d) for name, d in test_dirs.items()}
+    X_aug = aligned_means(meta, augment_dir) if augment_dir else None
+    tests = {name: aligned_means(meta, d) for name, d in test_dirs.items()}
 
     rows = []
     for seed, fold, tr, te in splits(meta, cv):
@@ -137,10 +139,10 @@ def run_task(task, meta, feat_dir, test_dirs, augment_dir=None, cv=False):
         clf = make_pipeline(StandardScaler(), LogisticRegression(C=C, max_iter=5000))
         clf.fit(X_tr, y_tr, logisticregression__sample_weight=sample_weights(meta_tr.reset_index(drop=True)))
         for name, X_test in tests.items():
-            rows.append(meta.loc[te, ["speaker", "label", "chunk", "audio_path"]].assign(
+            rows.append(meta.loc[te, ["task", "speaker", "label", "chunk", "audio_path"]].assign(
                 p_pd=clf.predict_proba(X_test[te])[:, 1], test_set=name, seed=seed, fold=fold))
     segs = pd.concat(rows, ignore_index=True)
-    recs = (segs.groupby(["test_set", "seed", "fold", "speaker"], as_index=False, sort=False)
+    recs = (segs.groupby(["test_set", "seed", "fold", "task", "speaker"], as_index=False, sort=False)
             .agg(label=("label", "first"), p_pd=("p_pd", "mean"), n_segments=("chunk", "size")))
     return segs, recs
 
@@ -160,7 +162,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--feat_dir", required=True, type=Path)
     ap.add_argument("--out_dir", required=True, type=Path)
-    ap.add_argument("--tasks", nargs="+", default=TASKS, choices=TASKS)
+    ap.add_argument("--tasks", nargs="+", default=TASKS, choices=TASKS + [MIXED])
     ap.add_argument("--cv", action="store_true", help="5-fold speaker CV x 10 seeds instead of the fixed split")
     ap.add_argument("--augment", type=Path, default=None,
                     help="feature_dir whose training-speaker segments are added to the training set")
